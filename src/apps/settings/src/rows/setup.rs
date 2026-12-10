@@ -118,9 +118,40 @@ impl Settings {
                 }
                 .into();
             }
+            Step::Apps => match &self.setup_apps {
+                None => {
+                    next.description = "Looking for apps…".into();
+                    next.busy = true;
+                }
+                Some(Err(_)) => {
+                    next.label = "Skip for now".into();
+                    next.description = "Apps can't be listed now (no network?). The App Store, on Home, has them later.".into();
+                }
+                Some(Ok(apps)) => {
+                    let n = self.setup_picked.len();
+                    next.description = "Pick apps to install now. They install in the App Store when setup is done; more are there.".into();
+                    if n > 0 {
+                        next.value = format!("{n} to install").into();
+                    }
+                    for (i, a) in apps.iter().enumerate() {
+                        let r = rows.push(RowId::SetupApp(a.id.clone()), &a.name, "");
+                        r.kind = kind::SWITCH;
+                        r.on = self.setup_picked.contains(&a.id);
+                        r.description = a.summary.as_str().into();
+                        if i == 0 {
+                            r.header = "THE APP STORE'S".into();
+                        }
+                    }
+                }
+            },
             Step::Done => {
                 next.label = "Go to Home".into();
-                next.description = "More apps are in the App Store, on Home.".into();
+                next.description = match self.setup_picked.len() {
+                    0 => "More apps are in the App Store, on Home.".to_string(),
+                    1 => "The App Store opens and installs the app you picked.".into(),
+                    n => format!("The App Store opens and installs the {n} apps you picked."),
+                }
+                .into();
             }
         }
         let (rows, ids) = rows.finish();

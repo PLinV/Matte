@@ -105,15 +105,17 @@ fn a_time_zone_is_chosen_by_region_and_city() {
     )
     .unwrap();
     // System > Time zone (after Version, Kernel, Uptime) > Europe (after
-    // UTC, Asia) > Paris (after Berlin, London): System again.
+    // UTC, Asia) > France (after Britain; one zone, so it is Paris):
+    // System again, with the country.
     let system = "net-demo left down down down down down right down down down";
-    render("zone", &format!("{system} ok down down ok down down ok"));
+    render("zone", &format!("{system} ok down down ok down ok"));
     let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
     assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");
+    assert!(saved.contains("country = \"FR\""), "{saved}");
     // Opened again, the pages start on it; UTC is the first of them.
     render(
         "zone-utc",
-        &format!("{system} ok down down ok down down ok ok ok ok ok up up ok"),
+        &format!("{system} ok down down ok down ok ok ok ok ok up up ok"),
     );
     let saved = std::fs::read_to_string(dir.join("data-zone-utc/settings.toml")).unwrap();
     assert!(!saved.contains("time_zone"), "{saved}");

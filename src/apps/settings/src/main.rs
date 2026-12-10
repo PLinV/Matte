@@ -141,8 +141,10 @@ pub enum SystemPage {
     Updates,
     /// Time zone: the regions.
     Zones,
-    /// One region's cities.
+    /// One region's countries.
     Region(String),
+    /// One country's cities, in a region: (region, ISO code).
+    Country(String, String),
 }
 
 /// What text asked from the system keyboard is for.
@@ -248,6 +250,10 @@ pub struct Settings {
     /// Setup decided Wi-Fi's switch already (off on Ethernet), or the
     /// viewer did: it isn't touched again.
     setup_wifi_decided: bool,
+    /// Setup's Apps step (issue #92): the official repository's apps
+    /// (`None` while read), and the ones picked to install.
+    setup_apps: Option<Result<Vec<setup::OfferedApp>, String>>,
+    setup_picked: Vec<String>,
     m_rows: Rc<VecModel<SettingRow>>,
     m_choice: Rc<VecModel<ChoiceRow>>,
 }
@@ -281,6 +287,7 @@ pub fn icon(name: &str, ui: &SettingsWindow) -> SharedString {
         "remote" => i.get_remote(),
         "accessibility" => i.get_accessibility(),
         "info" => i.get_info(),
+        "globe" => i.get_globe(),
         "activity" => i.get_activity(),
         "bluetooth" => i.get_bluetooth(),
         "gamepad" => i.get_gamepad(),
@@ -391,6 +398,8 @@ fn main() {
         text: None,
         setup: None,
         setup_wifi_decided: false,
+        setup_apps: None,
+        setup_picked: Vec::new(),
         m_rows,
         m_choice,
     };

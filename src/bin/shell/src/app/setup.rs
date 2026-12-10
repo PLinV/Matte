@@ -42,6 +42,27 @@ impl Shell {
     /// Show setup if the box needs it and it isn't on screen; leave it once
     /// it is done. Called once the splash is over, when an app goes, and
     /// when settings.toml changes.
+    /// The apps setup picked (issue #92), once Settings has closed: the
+    /// App Store opens and installs them, one after the other.
+    fn setup_install(&mut self) {
+        let settings_open = self
+            .apps
+            .running
+            .iter()
+            .any(|r| r.id == "matte.settings" && !r.stopping);
+        let ids = self.store.get().setup_install.clone();
+        if ids.is_empty() || settings_open {
+            return;
+        }
+        if let Err(e) = self.store.update(|s| s.setup_install.clear()) {
+            log::warn!("setup: {e}");
+            return;
+        }
+        let uri = format!("store:install/{}", ids.join(","));
+        log::info!("setup: {uri}");
+        self.open_uri(&uri);
+    }
+
     pub(super) fn setup_check(&mut self) {
         if self.store.get().setup_done() || !self.setup.on {
             if self.nav.setup {
@@ -49,6 +70,7 @@ impl Shell {
             }
             self.nav.setup = false;
             self.setup.app = None;
+            self.setup_install();
             return;
         }
         if self.nav.screen == Screen::Splash || self.asleep {

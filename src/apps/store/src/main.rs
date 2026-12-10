@@ -240,6 +240,9 @@ struct Store {
     /// Sign-ins appd keeps (issue #103): host and user name, never the
     /// secret. Read when Repositories opens.
     accounts: Vec<(String, String)>,
+    /// Apps asked for by `store:install/<id>,<id>` (first setup, issue
+    /// #92), installed one after the other.
+    wanted: std::collections::VecDeque<String>,
     /// "Remove <app>?" is open, with Cancel (0) or Remove (1) focused.
     dialog: Option<usize>,
     job: Option<Job>,
@@ -368,6 +371,7 @@ fn main() {
         asking: None,
         ask_for: Ask::Repository,
         accounts: Vec::new(),
+        wanted: Default::default(),
         dialog: None,
         job: None,
         m_cards,
@@ -602,6 +606,7 @@ impl Store {
                     Err(e) => repo.error = Some(e),
                 }
                 s.after_refresh(&location);
+                s.next_wanted();
             });
         });
     }
@@ -715,8 +720,54 @@ impl Store {
             later(move |s| {
                 s.releases
                     .insert(key, r.map_or_else(Lookup::Failed, Lookup::Found));
+                s.next_wanted();
             });
         });
+    }
+
+    /// The next app asked for by `store:install/`: its page, and Install
+    /// once its release is known. Called again when a release is found, a
+    /// repository is read, or a job ends.
+    fn next_wanted(&mut self) {
+        if self.job.is_some() || self.installed.is_none() {
+            return;
+        }
+        while let Some(id) = self.wanted.front().cloned() {
+            if self.installed(&id).is_some() {
+                self.wanted.pop_front();
+                continue;
+            }
+            let Some((loc, a)) = self.repos.iter().find_map(|r| {
+                let a = r.index.as_ref()?.apps.iter().find(|a| a.id == id)?;
+                Some((r.location.clone(), a.clone()))
+            }) else {
+                if self.repos.iter().any(|r| r.loading) {
+                    return; // listed once read, perhaps
+                }
+                log::warn!("store: no repository lists {id}");
+                self.wanted.pop_front();
+                continue;
+            };
+            match self.release(&loc, &id).cloned() {
+                Some(Lookup::Found(_)) => {
+                    self.wanted.pop_front();
+                    self.screen = Screen::App(loc, id);
+                    self.button = 0;
+                    self.press(Do::Install);
+                    return;
+                }
+                Some(Lookup::Failed(e)) => {
+                    self.wanted.pop_front();
+                    self.app
+                        .notify(format!("Couldn't install {}: {e}", a.name), Tone::Warning);
+                }
+                Some(Lookup::Looking) => return,
+                None => {
+                    self.look_up(&loc, &a);
+                    return;
+                }
+            }
+        }
     }
 
     /// An app as the system has it, if it does.
@@ -843,6 +894,7 @@ impl Store {
                 let first = self.installed.is_none();
                 self.installed = Some(apps);
                 self.tiles.borrow_mut().clear();
+                self.next_wanted();
                 if first {
                     // Now it is known what is installed: look for updates.
                     for loc in self
@@ -865,6 +917,23 @@ impl Store {
             Event::Preferences(p) => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_reduce_motion(p.reduce_motion);
+                }
+            }
+            Event::Open(Some(uri)) => {
+                if let Some(ids) = uri.strip_prefix("store:install/") {
+                    let ids: Vec<String> = ids
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|i| !i.is_empty())
+                        .map(String::from)
+                        .collect();
+                    log::info!("store: asked to install {ids:?}");
+                    for id in ids {
+                        if !self.wanted.contains(&id) {
+                            self.wanted.push_back(id);
+                        }
+                    }
+                    self.next_wanted();
                 }
             }
             _ => {}
@@ -1344,6 +1413,8 @@ impl Store {
         r: Result<Option<install::Installed>, install::Error>,
     ) {
         self.job = None;
+        // Then the next app asked for, if any.
+        later(|s| s.next_wanted());
         let installed = match r {
             Ok(i) => i,
             Err(e) => {

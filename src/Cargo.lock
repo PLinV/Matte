@@ -3445,6 +3445,7 @@ dependencies = [
  "matte-app",
  "matte-app-build",
  "matte-display",
+ "matte-http",
  "matte-input",
  "matte-ipc",
  "matte-picture",
@@ -3456,6 +3457,7 @@ dependencies = [
  "png 0.17.16",
  "serde",
  "slint",
+ "toml 0.8.23",
 ]
 
 [[package]]

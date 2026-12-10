@@ -8,12 +8,13 @@ already has, with its reasons (decisions 0004, 0013, 0025 and others).
 | Step | Shown | What it holds |
 |---|---|---|
 | Welcome | always | **Start**, and **Pair a Bluetooth remote**, optional |
-| Keyboard | with a keyboard connected | Keyboard layout, before Network: a Wi-Fi password is typed with it |
+| Location | always | System > Time zone's regions, then the region's countries, then (a country with several zones) its cities. Saves the time zone and the country (`country`, ISO 3166); in setup the country also picks the keyboard layout most sold there (French in FR, BE, MC, LU; German in DE, AT, CH, LI) |
+| Keyboard | with a keyboard connected | Keyboard layout, before Network: a Wi-Fi password is typed with it. Shows the country's layout chosen |
 | Network | always | Wi-Fi as Settings shows it, without VPN or Ethernet: Continue says **Connected using Ethernet** (or Wi-Fi). **Skip for now** when not connected: files and discs play without a network |
-| Time zone | always | System > Time zone's regions, focus on the first one |
 | Display | always | Resolution, Refresh rate (confirm or go back, as in Settings), Wake switches TV input |
 | Sound | always | Audio output |
-| Done | always | **Go to Home** |
+| Apps | always | The apps of the system's first repository (policy/store.toml), each a switch. **Skip for now** when they can't be read |
+| Done | always | **Go to Home**; with apps picked, the App Store opens and installs them |
 
 **Settings' own rows.** Each step's rows are taken from the Settings page
 it is about (`rows/setup.rs` keeps the rows it wants by what OK does on
@@ -54,10 +55,16 @@ setup again if Settings stops without saving it, three times, then gives way
 to Home with a toast: a broken Settings must not lock the viewer out. A
 power cut keeps every choice made; setup starts again at Welcome.
 
+**Installing apps (issue #92).** Settings doesn't install: it saves the
+ids picked with `setup_version` (`setup_install` in settings.toml). Once
+Settings has closed, the shell empties it and opens
+`store:install/<id>,<id>` (the App Store handles `store:`): the Store shows
+each app's page and installs them one after the other, its repositories
+read first if they must be.
+
 **Left out.** Language (every label is in English: a step comes with
-translations), accounts and usage reports (there are none), installing apps
-(the App Store does it, on Home; Done says so), Screen saver and Power
-button (their defaults are fine and a visit to Settings away).
+translations), accounts and usage reports (there are none), Screen saver
+and Power button (their defaults are fine and a visit to Settings away).
 
 **Testing.** `qemu-smoke.py` starts on a new data partition, so it goes
 through setup (Home pressed there first, which must do nothing) and checks

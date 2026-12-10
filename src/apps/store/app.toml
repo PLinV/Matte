@@ -9,3 +9,4 @@ color = "#2B6CB0"
 mono = "St"
 banner = "banner.png"
 icon = "icon.png"
+handles = ["store"]

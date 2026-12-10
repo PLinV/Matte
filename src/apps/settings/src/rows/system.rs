@@ -144,6 +144,56 @@ impl Settings {
     }
 
     /// System > Time zone: the regions, and one region's cities.
+    /// A region's countries (issue #92): a country with one zone there is
+    /// that zone; one with more opens its cities.
+    pub(super) fn country_rows(&self, region: &str) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let all = self.zones.get_or_init(zones::list);
+        let used = self.store.get().time_zone.clone();
+        for (code, name, list) in zones::countries(all, region) {
+            let here = list.iter().any(|z| used.as_ref() == Some(&z.id));
+            let r = match list.as_slice() {
+                [z] => {
+                    let r = rows.push(RowId::Zone(Some(z.id.clone())), &name, "");
+                    r.kind = kind::ACTION;
+                    r
+                }
+                _ => rows.push(
+                    RowId::System(SystemPage::Country(region.into(), code.clone())),
+                    &name,
+                    format!("{} time zones", list.len()),
+                ),
+            };
+            if here {
+                r.value = match list.as_slice() {
+                    [_] => "In use".into(),
+                    _ => used.as_deref().map(zones::city).unwrap_or_default().into(),
+                };
+                r.tone = tone::SUCCESS;
+            }
+        }
+        rows.finish()
+    }
+
+    /// A country's cities in a region, each its own time zone.
+    pub(super) fn city_rows(&self, region: &str, code: &str) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        let all = self.zones.get_or_init(zones::list);
+        let used = self.store.get().time_zone.clone();
+        for z in all
+            .iter()
+            .filter(|z| z.region() == region && z.code == code)
+        {
+            let r = rows.push(RowId::Zone(Some(z.id.clone())), &z.city(), "");
+            r.kind = kind::ACTION;
+            if used.as_ref() == Some(&z.id) {
+                r.value = "In use".into();
+                r.tone = tone::SUCCESS;
+            }
+        }
+        rows.finish()
+    }
+
     pub(super) fn zone_rows(&self, region: Option<&str>) -> (Vec<SettingRow>, Vec<RowId>) {
         let mut rows = Rows::default();
         let all = self.zones.get_or_init(zones::list);

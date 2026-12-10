@@ -11,6 +11,105 @@ use matte_settings::SETUP_VERSION;
 /// What opens setup.
 pub const URI: &str = "settings:setup";
 
+/// An app setup offers: the official repository lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OfferedApp {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+}
+
+/// The apps of the first repository the system comes with
+/// (policy/store.toml), from its `matte-repo.toml`.
+fn offered_apps() -> Result<Vec<OfferedApp>, String> {
+    let policy = matte_policy::StorePolicy::load().map_err(|e| e.to_string())?;
+    let first = policy
+        .repositories
+        .first()
+        .ok_or("the system comes with no repository")?;
+    let url = repository_url(first)?;
+    let client = matte_http::Client::new(
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(20),
+    );
+    let body = client
+        .get(&url, &Vec::new(), 2 << 20)
+        .map_err(|e| e.to_string())?;
+    parse_offered(&String::from_utf8_lossy(&body))
+}
+
+/// `owner/repo[@ref]` or an https link, as the App Store reads it.
+fn repository_url(location: &str) -> Result<String, String> {
+    if location.starts_with("https://") {
+        return Ok(location.into());
+    }
+    let (repo, git_ref) = location.split_once('@').unwrap_or((location, "HEAD"));
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    match repo.split_once('/') {
+        Some((o, r)) if ok(o) && ok(r) && ok(git_ref) => Ok(format!(
+            "https://raw.githubusercontent.com/{o}/{r}/{git_ref}/matte-repo.toml"
+        )),
+        _ => Err(format!("{location} isn't a repository")),
+    }
+}
+
+fn parse_offered(text: &str) -> Result<Vec<OfferedApp>, String> {
+    #[derive(serde::Deserialize)]
+    struct Index {
+        #[serde(default)]
+        apps: Vec<Entry>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        id: String,
+        name: String,
+        #[serde(default)]
+        summary: String,
+    }
+    let ix: Index = toml::from_str(text).map_err(|e| e.to_string())?;
+    Ok(ix
+        .apps
+        .into_iter()
+        .filter(|a| {
+            !a.id.is_empty()
+                && a.id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        })
+        .map(|a| OfferedApp {
+            id: a.id,
+            name: a.name,
+            summary: a.summary,
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_official_repository_offers_its_apps() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../matte-repo.toml"),
+        )
+        .unwrap();
+        let apps = parse_offered(&text).unwrap();
+        assert!(apps
+            .iter()
+            .any(|a| a.id == "dev.dimmarr.jellyfin" && a.name == "Jellyfin"));
+        assert_eq!(
+            repository_url("RichardDorian/matte").unwrap(),
+            "https://raw.githubusercontent.com/RichardDorian/matte/HEAD/matte-repo.toml"
+        );
+        assert!(repository_url("a/../b").is_err());
+    }
+}
+
 /// Setup's steps, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -27,19 +126,23 @@ pub enum Step {
     Display,
     /// Where sound goes.
     Sound,
+    /// Apps from the official repository, picked to install (issue #92).
+    Apps,
     /// What was chosen; then Home.
     Done,
 }
 
 impl Step {
-    pub const ALL: [Step; 7] = [
+    pub const ALL: [Step; 8] = [
         Step::Welcome,
+        // First: the country suggests the keyboard's layout.
+        Step::TimeZone,
         // Before Network: a Wi-Fi password is typed with that layout.
         Step::Keyboard,
         Step::Network,
-        Step::TimeZone,
         Step::Display,
         Step::Sound,
+        Step::Apps,
         Step::Done,
     ];
 
@@ -48,10 +151,11 @@ impl Step {
         match self {
             Step::Welcome => "Welcome",
             Step::Network => "Network",
-            Step::TimeZone => "Time zone",
+            Step::TimeZone => "Location",
             Step::Keyboard => "Keyboard",
             Step::Display => "Display",
             Step::Sound => "Sound",
+            Step::Apps => "Apps",
             Step::Done => "Done",
         }
     }
@@ -65,6 +169,7 @@ impl Step {
             Step::Keyboard => "Your keyboard",
             Step::Display => "Your TV",
             Step::Sound => "Your sound",
+            Step::Apps => "Get apps",
             Step::Done => "All set",
         }
     }
@@ -73,10 +178,11 @@ impl Step {
         match self {
             Step::Welcome => "remote",
             Step::Network => "wifi",
-            Step::TimeZone => "info",
+            Step::TimeZone => "globe",
             Step::Keyboard => "keyboard",
             Step::Display => "tv",
             Step::Sound => "volume",
+            Step::Apps => "grid",
             Step::Done => "check-circle",
         }
     }
@@ -90,6 +196,7 @@ impl Step {
             Step::TimeZone | Step::Done => CAT_SYSTEM,
             Step::Display => CAT_DISPLAY,
             Step::Sound => CAT_SOUND,
+            Step::Apps => CAT_APPS,
         }
     }
 }
@@ -127,6 +234,27 @@ impl Settings {
         if step == Step::TimeZone && self.store.get().time_zone.is_none() {
             self.nav.settings_row = 2;
         }
+        if step == Step::Apps && !matches!(self.setup_apps, Some(Ok(_))) {
+            self.read_offered_apps();
+        }
+    }
+
+    /// The official repository's apps, read again (on a thread).
+    fn read_offered_apps(&mut self) {
+        self.setup_apps = None;
+        if matte_app::headless() {
+            self.setup_apps = Some(Err("not read in a headless run".into()));
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("offered apps".into())
+            .spawn(|| {
+                let r = offered_apps();
+                if let Err(e) = &r {
+                    log::warn!("setup: the official apps: {e}");
+                }
+                crate::later(move |s| s.setup_apps = Some(r));
+            });
     }
 
     /// Continue: the next step, or, after the last, done.
@@ -166,6 +294,8 @@ impl Settings {
         } else if self.bt_page == Some(BtPage::Pair) {
             "Put it in pairing mode, then OK.".into()
         } else if matches!(self.system_pages.last(), Some(SystemPage::Region(_))) {
+            "Your country: the clock keeps its time.".into()
+        } else if matches!(self.system_pages.last(), Some(SystemPage::Country(..))) {
             "The city whose time you keep.".into()
         } else {
             String::new()
@@ -202,11 +332,17 @@ impl Settings {
     }
 
     /// Setup is done: saved, so the shell shows Home once Settings closes.
+    /// Apps picked: the App Store opens and installs them.
     fn setup_finish(&mut self) {
-        if let Err(e) = self.store.update(|s| s.setup_version = SETUP_VERSION) {
+        // The shell opens the App Store with them once Settings closes.
+        let picked = self.setup_picked.clone();
+        if let Err(e) = self.store.update(move |s| {
+            s.setup_version = SETUP_VERSION;
+            s.setup_install = picked.clone();
+        }) {
             return self.save_failed(e);
         }
-        log::info!("setup: done");
+        log::info!("setup: done, apps to install: {:?}", self.setup_picked);
         self.setup = None;
         self.nav.setup = false;
         self.app.close();

@@ -118,6 +118,8 @@ pub(super) enum RowId {
     AppRollBack,
     /// Setup's Continue: the next step (decision 0045).
     SetupNext,
+    /// Setup's Apps: an app of the official repository, picked or not.
+    SetupApp(String),
 }
 
 /// A Bluetooth device's icon, by what it is.
@@ -530,9 +532,11 @@ impl Settings {
                 let ids = self.build_rows(CAT_SYSTEM).2;
                 let zone = self.store.get().time_zone.clone();
                 let region = zone.as_deref().and_then(|z| z.split('/').next());
+                let country = self.store.get().country.clone();
                 if let Some(i) = ids.iter().position(|id| match id {
                     RowId::Zone(z) => *z == zone,
                     RowId::System(SystemPage::Region(r)) => Some(r.as_str()) == region,
+                    RowId::System(SystemPage::Country(_, c)) => Some(c) == country.as_ref(),
                     _ => false,
                 }) {
                     self.nav.settings_row = i;
@@ -548,7 +552,27 @@ impl Settings {
                 if self.setup.is_some() {
                     self.nav.settings_row = 0;
                 }
-                self.store.update(move |s| s.time_zone = zone.clone())
+                // Its country is where the box is (issue #92).
+                let code = zone.as_ref().and_then(|id| {
+                    self.zones
+                        .get_or_init(matte_settings::zones::list)
+                        .iter()
+                        .find(|z| &z.id == id)
+                        .map(|z| z.code.clone())
+                });
+                let in_setup = self.setup.is_some();
+                self.store.update(move |s| {
+                    s.time_zone = zone.clone();
+                    s.country = code.clone();
+                    // First setup: the keyboard most sold there, which the
+                    // Keyboard step (after this one) shows chosen.
+                    if in_setup {
+                        if let Some(k) = code.as_deref().and_then(matte_settings::zones::keyboard_of)
+                        {
+                            s.keyboard_layout = k;
+                        }
+                    }
+                })
             }
             RowId::TimeServer => {
                 let request = TextRequest {
@@ -659,6 +683,15 @@ impl Settings {
                 self.setup_next();
                 Ok(())
             }
+            RowId::SetupApp(id) => {
+                match self.setup_picked.iter().position(|p| *p == id) {
+                    Some(k) => {
+                        self.setup_picked.remove(k);
+                    }
+                    None => self.setup_picked.push(id),
+                }
+                Ok(())
+            }
             // The first OK: the row asks for another (see `action`).
             RowId::AppClearLocal => {
                 self.clear_armed = self.app_sub_page();
@@ -695,6 +728,13 @@ impl Settings {
             (_, Some(BtPage::Pair)) => "Pair a new device".into(),
             _ if cat == CAT_SYSTEM && self.system_page().is_some() => match self.system_page() {
                 Some(SystemPage::Region(r)) => r,
+                Some(SystemPage::Country(_, code)) => self
+                    .zones
+                    .get_or_init(matte_settings::zones::list)
+                    .iter()
+                    .find(|z| z.code == code)
+                    .map(|z| z.country.clone())
+                    .unwrap_or(code),
                 Some(SystemPage::Zones) => "Time zone".into(),
                 _ => "Advanced".into(),
             },
@@ -791,7 +831,8 @@ impl Settings {
                 Some(SystemPage::Advanced) => self.advanced_rows(),
                 Some(SystemPage::Updates) => self.update_rows(),
                 Some(SystemPage::Zones) => self.zone_rows(None),
-                Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
+                Some(SystemPage::Region(r)) => self.country_rows(&r),
+                Some(SystemPage::Country(r, code)) => self.city_rows(&r, &code),
                 None => self.system_rows(),
             },
             CAT_APPS => match self.app_sub_page() {

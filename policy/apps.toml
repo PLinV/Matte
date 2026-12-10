@@ -31,6 +31,7 @@ software_renderer = []
 [uri]
 "file" = "matte.files"
 "settings" = "matte.settings"
+"store" = "matte.store"
 "tv" = "matte.tv"
 
 # The apps' caches (CacheStorage, decision 0031): values an app can fetch or
