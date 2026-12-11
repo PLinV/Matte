@@ -688,6 +688,11 @@ impl Shell {
             AppRequest::Hello { .. } | AppRequest::Frame { .. } | AppRequest::GpuFrame { .. } => {}
             AppRequest::Close if top => self.close_top(),
             AppRequest::Close => log::info!("apps: {id} asked to close while not on top; ignored"),
+            // Installing is the viewer's choice: only the shell's own
+            // setup hand-off opens `store:install/` (issue #82).
+            AppRequest::OpenUri { uri } if uri.trim_start().starts_with("store:install") => {
+                log::warn!("apps: {id} asked to install apps ({uri}); refused")
+            }
             AppRequest::OpenUri { uri } => self.open_uri(&uri),
             AppRequest::Play(p) if top => self.app_play(generation, p),
             AppRequest::Play(_) => {
