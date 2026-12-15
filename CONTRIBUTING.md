@@ -110,6 +110,10 @@ on `main` as it is, so each one must be reviewable on its own.
 Before opening a pull request, run `just test`, and `just smoke` if it
 changes what the box does (boot, services).
 
+[PR-Agent](.github/workflows/pr-agent.yml) posts an AI review when a pull
+request opens or leaves draft. The owner and collaborators can ask for more in
+a comment: `/review` after new commits, `/ask <question>`, `/help`.
+
 ## License
 
 Contributions are under the project's license,
