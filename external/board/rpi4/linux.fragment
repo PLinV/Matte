@@ -3,6 +3,10 @@
 # arm64 on top of board/common/linux.fragment; built-in firmware from
 # firmware.list. `just kernel-config rpi4` regenerates linux.config.
 
+# --- its name: "-rpi" after the version (7.3.8-rpi), so uname -r and
+# Settings > System say this is Raspberry Pi's kernel, not mainline ---
+CONFIG_LOCALVERSION="-rpi"
+
 # --- core: the BCM2711 SoC, its four Cortex-A72 cores ---
 CONFIG_ARCH_BCM=y
 CONFIG_ARCH_BCM2835=y

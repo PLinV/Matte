@@ -5,6 +5,10 @@
 # 4 KiB pages (the kernel's default), not the 16 KiB of Raspberry Pi's own
 # bcm2712_defconfig: the same userspace as the Pi 4.
 
+# --- its name: "-rpi" after the version (7.3.8-rpi), so uname -r and
+# Settings > System say this is Raspberry Pi's kernel, not mainline ---
+CONFIG_LOCALVERSION="-rpi"
+
 # --- core: the BCM2712 SoC, its four Cortex-A76 cores; Broadcom's set-top
 # box blocks (interrupts, GPIOs, resets, PCIe) ---
 CONFIG_ARCH_BCM=y

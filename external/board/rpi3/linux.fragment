@@ -4,6 +4,10 @@
 # built-in firmware from firmware.list. `just kernel-config rpi3`
 # regenerates linux.config.
 
+# --- its name: "-rpi" after the version (7.3.8-rpi), so uname -r and
+# Settings > System say this is Raspberry Pi's kernel, not mainline ---
+CONFIG_LOCALVERSION="-rpi"
+
 # --- core: the BCM2837 SoC (BCM2837B0 on the B+ and A+), its four
 # Cortex-A53 cores ---
 CONFIG_ARCH_BCM=y

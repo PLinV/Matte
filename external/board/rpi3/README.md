@@ -72,7 +72,10 @@ App Store apps are built per architecture: one published for `x86_64` only
 the three Pi boards together). Configured like the other boards:
 `tinyconfig`, then [`board/common/linux.fragment`](../common/linux.fragment),
 then [`linux.fragment`](linux.fragment), firmware from
-[`firmware.list`](firmware.list). After moving the pin:
+[`firmware.list`](firmware.list). Its version ends in `-rpi`
+(`7.3.8-rpi` in `uname -r` and Settings > System), from
+`CONFIG_LOCALVERSION` in [`linux.fragment`](linux.fragment). After moving
+the pin:
 
 ```sh
 just kernel-config rpi3          # regenerates linux.config from the pinned tarball

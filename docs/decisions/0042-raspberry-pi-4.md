@@ -26,6 +26,10 @@ What it costs: a second kernel source to move by hand (the pin in
 `matte_rpi4_defconfig`, then `just kernel-config rpi4`), and the fork's
 own drivers in staging (VCHIQ, `bcm2835-codec`, `snd_bcm2835`).
 
+Its version says so: every Pi's `linux.fragment` sets
+`CONFIG_LOCALVERSION="-rpi"`, so `uname -r` and Settings > System show
+`7.3.8-rpi`, and a bug report tells the fork from mainline.
+
 ## The board
 
 - **Configured like the others.** `tinyconfig`, the shared fragment, the
