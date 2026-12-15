@@ -57,7 +57,7 @@ Built and configured, not yet run on hardware:
 | Network | Ethernet on the board's USB hub: LAN9514 on the B (100 Mbit/s), LAN7515 on the B+ (Gigabit over USB 2, about 300 Mbit/s); the A+ has none (common USB adapters work: AX88179, CDC). Wi-Fi: BCM43438 on the B, CYW43455 on the B+ and A+ (`brcmfmac`), firmware built into the kernel. |
 | Bluetooth | The Wi-Fi chip's, on the PL011 UART (`hci_uart`, BCM protocol). |
 | Storage | The SD card, USB drives (the SoC's USB 2 controller, `dwc_otg`). |
-| Video decoding | **H.264 on the firmware's decoder, not yet seen on hardware.** `bcm2835-codec` (up to 1080p, 8-bit) through FFmpeg's `h264_v4l2m2m`, its frames on a vc4 plane as they are ([0053](../../../docs/decisions/0053-raspberry-pi-3.md)); listed in [`video-decoders.toml`](rootfs-overlay/etc/matte/policy/video-decoders.toml). Everything else on the CPU: HEVC, VP9 and AV1 at 720p at most, MPEG-2 (DVDs) without trouble. No HDR output: HDR video is tone-mapped by the CPU. |
+| Video decoding | **H.264 on the firmware's decoder, not yet seen on hardware.** `bcm2835-codec` (up to 1080p, 8-bit) through FFmpeg's `h264_v4l2m2m`, its frames on a vc4 plane as they are ([0053](../../../docs/decisions/0053-raspberry-pi-3.md)); listed in [`video-decoders.toml`](rootfs-overlay/etc/matte/policy/video-decoders.toml). Everything else on the CPU: HEVC, VP9 and AV1 at 720p at most, MPEG-2 (DVDs) without trouble; HEVC only when Settings > Display > Software video decoding is Allowed ([0063](../../../docs/decisions/0063-software-video-decoding.md)). No HDR output: HDR video is tone-mapped by the CPU. |
 
 1 GB of memory: 256 MB of it is the contiguous memory the display, the GPU
 and the decoder share, 128 MB the VideoCore's own (`gpu_mem`).

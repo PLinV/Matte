@@ -19,7 +19,7 @@ firmware's decoder is what makes video play at all:
 | --- | --- | --- |
 | H.264 | `bcm2835-codec`, in the VideoCore firmware through VCHIQ/MMAL: stateful V4L2 M2M | 1080p, High profile, 8-bit 4:2:0 |
 | MPEG-2, VC-1 | the same, with a licence key for that board | no longer sold: left to the CPU (SD) |
-| HEVC, VP9, AV1 | none | the CPU: 720p at most in practice |
+| HEVC, VP9, AV1 | none | the CPU: 720p at most in practice (HEVC not by default: decision 0063) |
 
 The SoC's 3D GPU is the VideoCore IV: Mesa's `vc4`, OpenGL ES 2.0 only.
 It is also the display controller, so one device (`vc4`) drives HDMI and

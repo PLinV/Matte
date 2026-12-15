@@ -61,7 +61,7 @@ Built and configured, not yet run on hardware:
 | Storage | The SD card, NVMe on the PCIe connector (M.2 HAT), USB drives (RP1's two USB 3 controllers). |
 | Cooling | The Active Cooler or case fan, on RP1's PWM, by the device tree's trip points. |
 | Power button | `KEY_POWER`, the same action as a remote's power key. |
-| Video decoding | **HEVC on the SoC's decoder, not yet seen on hardware.** `rpi-hevc-dec` (up to 4Kp60, 10-bit) through Raspberry Pi's FFmpeg patches; its frames go on a vc4 plane ([0045](../../../docs/decisions/0045-raspberry-pi-decoding.md)). The Pi 5 has no H.264 decoder: H.264 is decoded on the CPU, which keeps up at 1080p. |
+| Video decoding | **HEVC on the SoC's decoder, not yet seen on hardware.** `rpi-hevc-dec` (up to 4Kp60, 10-bit) through Raspberry Pi's FFmpeg patches; its frames go on a vc4 plane ([0045](../../../docs/decisions/0045-raspberry-pi-decoding.md)). The Pi 5 has no H.264 decoder: H.264 is decoded on the CPU, which keeps up at 1080p. HEVC the decoder can't take isn't decoded by the CPU unless Software video decoding is Allowed ([0063](../../../docs/decisions/0063-software-video-decoding.md), [`video-decoders.toml`](rootfs-overlay/etc/matte/policy/video-decoders.toml)). |
 
 App Store apps are built per architecture: one published for `x86_64` only
 (Jellyfin, Encore so far) isn't offered here.

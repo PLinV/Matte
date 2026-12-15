@@ -49,7 +49,8 @@ The Pis' FFmpeg then differs from the PCs' by these patches only.
   device on the shell's render node (decision 0044). FFmpeg's HEVC decoder
   then offers DRM-PRIME frames: DMA-BUFs, NV12 (8-bit) or P030 (10-bit) in
   Broadcom's SAND128 layout, as the modifier says. Without the decoder (a
-  PC, a stream it can't take) FFmpeg falls back to software by itself.
+  PC, a stream it can't take) FFmpeg falls back to software by itself,
+  unless the CPU must not decode it (decision 0063).
   The frames' buffers are dup'ed once each into the plane ring's surface
   table, as VA-API's exported surfaces are (decision 0017).
 - **Display** (`src/lib/display/src/kms/planes.rs`): video framebuffers
