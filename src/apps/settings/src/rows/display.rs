@@ -64,6 +64,28 @@ impl Settings {
         }
         .into();
 
+        // Decision 0063: the CPU decodes what the hardware can't, or not.
+        let (no_software, viewer_sets) = self.no_software();
+        let mode = s.software_decoding;
+        rows.push(
+            RowId::Choice(ChoiceKind::SoftwareDecoding),
+            "Software video decoding",
+            mode.label(),
+        )
+        .description = software_decoding_description(mode, &no_software).into();
+        // A PC: the viewer says which codecs the processor keeps up with.
+        if mode == SoftwareDecoding::Partial && viewer_sets {
+            for (i, (codec, label)) in matte_policy::SOFTWARE_CODECS.iter().enumerate() {
+                let r = rows.push(RowId::SoftwareCodec(codec.to_string()), label, "");
+                r.kind = kind::SWITCH;
+                r.on = !no_software.iter().any(|c| c == codec);
+                if i == 0 {
+                    r.header = "SOFTWARE DECODING".into();
+                    r.description = "Off: plays only when the hardware decodes it.".into();
+                }
+            }
+        }
+
         if let Some(d) = &disp {
             let hdr = match (d.hdr_pq, d.hdr_hlg) {
                 (true, true) => "HDR10, HLG",

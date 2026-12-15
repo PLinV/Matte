@@ -6,6 +6,8 @@ pub(super) enum ChoiceKind {
     Hdr,
     ToneMapping,
     FrameRate,
+    /// Whether the CPU decodes video the hardware can't (decision 0063).
+    SoftwareDecoding,
     /// The open audio device's settings.
     Surround,
     AudioDelay,
@@ -39,6 +41,7 @@ pub(super) enum ChoiceKind {
 pub(super) enum ChoiceValue {
     Hdr(HdrMode),
     ToneMapping(ToneMapping),
+    SoftwareDecoding(SoftwareDecoding),
     UpdateChannel(matte_api::update::Channel),
     FrameRate(FrameRateMatching),
     Surround(SurroundMode),
@@ -342,6 +345,24 @@ impl Settings {
                     })
                     .collect(),
             ),
+            ChoiceKind::SoftwareDecoding => {
+                let (no_software, _) = self.no_software();
+                (
+                    "Software video decoding",
+                    "Whether the processor decodes video the hardware can't. It can't keep up with every video.",
+                    SoftwareDecoding::ALL
+                        .into_iter()
+                        .map(|m| {
+                            opt(
+                                m.label(),
+                                software_decoding_description(m, &no_software),
+                                None,
+                                ChoiceValue::SoftwareDecoding(m),
+                            )
+                        })
+                        .collect(),
+                )
+            }
             ChoiceKind::UpdateChannel => (
                 "Update channel",
                 "Which updates this box takes. It never goes back to an older version.",
@@ -675,6 +696,9 @@ impl Settings {
         let current_value = match kind {
             ChoiceKind::Hdr => Some(ChoiceValue::Hdr(self.effective_hdr())),
             ChoiceKind::ToneMapping => Some(ChoiceValue::ToneMapping(s.tone_mapping)),
+            ChoiceKind::SoftwareDecoding => {
+                Some(ChoiceValue::SoftwareDecoding(s.software_decoding))
+            }
             ChoiceKind::UpdateChannel => self
                 .updater
                 .as_ref()
@@ -800,6 +824,7 @@ impl Settings {
         let res = match o.value {
             ChoiceValue::Hdr(v) => self.store.update(move |s| s.hdr = v),
             ChoiceValue::ToneMapping(v) => self.store.update(move |s| s.tone_mapping = v),
+            ChoiceValue::SoftwareDecoding(v) => self.store.update(move |s| s.software_decoding = v),
             ChoiceValue::UpdateChannel(c) => {
                 crate::services::update_call(
                     matte_api::update::SET_CHANNEL,

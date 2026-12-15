@@ -41,6 +41,9 @@ pub(super) enum RowId {
     BtEnabled,
     TakeOverInput,
     FollowTvStandby,
+    /// A codec (FFmpeg's name) the CPU may decode, or not, while software
+    /// video decoding is Partially allowed (decision 0063).
+    SoftwareCodec(String),
     Resolution,
     RefreshRate,
     /// Opens this device's settings page.
@@ -191,6 +194,61 @@ pub(super) fn update_channel_description(c: matte_api::update::Channel) -> &'sta
         Channel::Stable => "Tested releases.",
         Channel::Beta => "Release candidates, a few weeks early.",
         Channel::Nightly => "Built every night. May break.",
+    }
+}
+
+/// What a software video decoding mode does; `no_software`: the codecs
+/// Partially allowed keeps from the CPU.
+pub(super) fn software_decoding_description(m: SoftwareDecoding, no_software: &[String]) -> String {
+    match m {
+        SoftwareDecoding::Allowed => {
+            "The processor decodes what the hardware can't. It may stutter.".into()
+        }
+        SoftwareDecoding::Partial if no_software.is_empty() => {
+            "The processor decodes what the hardware can't.".into()
+        }
+        SoftwareDecoding::Partial => {
+            let labels: Vec<String> = no_software
+                .iter()
+                .map(|c| matte_policy::codec_label(c))
+                .collect();
+            format!("Not {}: too much for the processor.", and_list(&labels))
+        }
+        SoftwareDecoding::Disallowed => "Only video the hardware decodes plays.".into(),
+    }
+}
+
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The board's video decoder policy (video-decoders.toml); None if it
+/// can't be read.
+fn video_decoder_policy() -> Option<matte_policy::VideoDecoderPolicy> {
+    matte_policy::VideoDecoderPolicy::load()
+        .map_err(|e| log::warn!("video decoders: {e}"))
+        .ok()
+}
+
+impl Settings {
+    /// The codecs the CPU doesn't decode while software video decoding is
+    /// Partially allowed (decision 0063), and whether the board lets the
+    /// viewer change them.
+    pub(super) fn no_software(&self) -> (Vec<String>, bool) {
+        let s = self.store.get();
+        match video_decoder_policy() {
+            Some(p) => (
+                p.no_software_in_effect(s.no_software_codecs.as_deref())
+                    .to_vec(),
+                p.viewer_sets_no_software,
+            ),
+            None => (Vec::new(), false),
+        }
     }
 }
 
@@ -514,6 +572,25 @@ impl Settings {
             RowId::FollowTvStandby => self
                 .store
                 .update(move |s| s.cec_follow_tv_standby = !s.cec_follow_tv_standby),
+            RowId::SoftwareCodec(codec) => {
+                // The list in effect (the board's, until the viewer has
+                // one of their own), with this codec switched.
+                let (mut off, _) = self.no_software();
+                match off.iter().position(|c| *c == codec) {
+                    Some(i) => {
+                        off.remove(i);
+                    }
+                    None => off.push(codec),
+                }
+                // In the order the page lists them.
+                off.sort_by_key(|c| {
+                    matte_policy::SOFTWARE_CODECS
+                        .iter()
+                        .position(|(name, _)| name == c)
+                });
+                self.store
+                    .update(move |s| s.no_software_codecs = Some(off.clone()))
+            }
             RowId::WifiNetwork(ssid) => {
                 self.wifi_pick(&ssid);
                 Ok(())
