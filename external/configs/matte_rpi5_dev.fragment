@@ -1,5 +1,6 @@
 # Development variant of the Raspberry Pi 5, after dev.fragment
 # (tools/configure.sh): its serial port is the debug UART (ttyAMA10), not
-# ttyS0, so the kernel's command line and the serial shell are its own.
+# ttyS0, so the kernel's command line and the serial shell are its own;
+# and the board's policy overlay stays.
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/linux.fragment $(BR2_EXTERNAL_MATTE_PATH)/board/rpi5/dev/linux.fragment"
-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/rpi5/dev/rootfs-overlay"
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_MATTE_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/common/dev/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/rpi5/rootfs-overlay $(BR2_EXTERNAL_MATTE_PATH)/board/rpi5/dev/rootfs-overlay"

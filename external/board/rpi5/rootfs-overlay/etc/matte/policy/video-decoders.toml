@@ -1,0 +1,13 @@
+# Video decoders of the Raspberry Pi 5 (decision 0045; the format:
+# policy/video-decoders.toml).
+#
+# HEVC on the SoC's decoder (rpi-hevc-dec, the V4L2 request API), up to
+# 4Kp60, 10-bit: always tried, nothing to list. The Pi 5 has no H.264
+# decoder: its CPU decodes H.264, and keeps up at 1080p.
+v4l2_m2m = []
+
+# HEVC the SoC's decoder can't take (4:2:2, 12-bit, beyond 4K) is too much
+# for its CPU: not decoded in software while it is Partially allowed
+# (decision 0063). The list is fixed.
+no_software = ["hevc"]
+viewer_sets_no_software = false

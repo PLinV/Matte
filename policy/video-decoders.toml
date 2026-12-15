@@ -2,7 +2,7 @@
 #
 # The GPU's decoders (VA-API on the PCs, the V4L2 request API on the
 # Raspberry Pi 4 and 5's HEVC decoder: decision 0045) are always tried, and
-# the CPU decodes what they can't.
+# the CPU decodes what they can't, unless it must not (no_software, below).
 #
 # v4l2_m2m: codecs decoded by a stateful V4L2 memory-to-memory decoder
 # first, FFmpeg's `<codec>_v4l2m2m` (decision 0053): a stream of a codec
@@ -17,3 +17,17 @@
 # file (the Raspberry Pi 3's firmware decoder: board/rpi3). The Pi 4's
 # H.264 decoder is left alone: the CPU keeps up (decision 0045).
 v4l2_m2m = []
+
+# no_software: codecs the CPU can't decode in time on this board, by
+# FFmpeg's name ("h264", "hevc", "vp9", "av1", "vp8", "mpeg2video",
+# "mpeg4", "vc1"). While Settings > Display > Software video decoding is
+# Partially allowed (the default), a video in one of them that no
+# hardware decoder takes isn't played: the viewer is told why, instead of
+# a picture that stutters (decision 0063).
+#
+# viewer_sets_no_software: the viewer may change that list in Settings.
+# On for the PCs (this file): their GPU and CPU are anyone's, so HEVC is
+# only a guess. The Raspberry Pis have their own copy of this file, with
+# the list fixed: their hardware is known.
+no_software = ["hevc"]
+viewer_sets_no_software = true

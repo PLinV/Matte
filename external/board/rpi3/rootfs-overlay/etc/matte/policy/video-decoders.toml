@@ -10,3 +10,8 @@
 v4l2_m2m = [
   { codec = "h264", max_width = 1920, max_height = 1088 },
 ]
+
+# Its CPU can't decode HEVC in time, beyond small pictures (decision 0063):
+# not decoded in software while it is Partially allowed. The list is fixed.
+no_software = ["hevc"]
+viewer_sets_no_software = false

@@ -235,10 +235,17 @@ mod tests {
         let dir = repo_policy();
         let p = VideoDecoderPolicy::load_from(&dir.join("video-decoders.toml")).unwrap();
         assert!(p.v4l2_m2m.is_empty(), "the GPU's decoders, then the CPU");
-        let rpi3 = VideoDecoderPolicy::load_from(
-            &dir.join("../external/board/rpi3/rootfs-overlay/etc/matte/policy/video-decoders.toml"),
-        )
-        .unwrap();
+        // A PC: HEVC isn't the CPU's by default, and the viewer may say
+        // otherwise (issue #126).
+        assert_eq!(p.no_software, vec!["hevc".to_string()]);
+        assert!(p.viewer_sets_no_software);
+        let board = |b: &str| {
+            VideoDecoderPolicy::load_from(&dir.join(format!(
+                "../external/board/{b}/rootfs-overlay/etc/matte/policy/video-decoders.toml"
+            )))
+            .unwrap()
+        };
+        let rpi3 = board("rpi3");
         assert_eq!(
             rpi3.v4l2_m2m,
             vec![M2mDecoder {
@@ -247,15 +254,51 @@ mod tests {
                 max_height: 1088,
             }]
         );
-        let path = Path::new("video-decoders.toml");
-        for bad in [
-            "v4l2_m2m = [{ codec = \"h265\", max_width = 1920, max_height = 1088 }]",
-            "v4l2_m2m = [{ codec = \"h264\", max_width = 0, max_height = 1088 }]",
-            "v4l2_m2m = [{ codec = \"h264\", max_width = 1920, max_height = 1088 }, \
-             { codec = \"h264\", max_width = 1280, max_height = 720 }]",
-            "v4l2_m2m = [{ codec = \"h264\" }]",
+        // The Pis: their list, fixed.
+        for (name, pi) in [
+            ("rpi3", rpi3),
+            ("rpi4", board("rpi4")),
+            ("rpi5", board("rpi5")),
         ] {
-            assert!(VideoDecoderPolicy::parse(path, bad).is_err(), "{bad}");
+            assert_eq!(pi.no_software, vec!["hevc".to_string()], "{name}");
+            assert!(!pi.viewer_sets_no_software, "{name}");
+            let mine = ["h264".to_string()];
+            assert_eq!(
+                pi.no_software_in_effect(Some(&mine[..])),
+                ["hevc"],
+                "{name}"
+            );
+        }
+        let mine = ["av1".to_string()];
+        assert_eq!(p.no_software_in_effect(Some(&mine[..])), ["av1"]);
+        assert_eq!(
+            p.no_software_in_effect(Some(&[] as &[String])),
+            [] as [&str; 0]
+        );
+        assert_eq!(p.no_software_in_effect(None), ["hevc"]);
+        assert_eq!(codec_label("hevc"), "HEVC");
+        assert_eq!(codec_label("mpeg2video"), "MPEG-2");
+        assert_eq!(codec_label("prores"), "PRORES");
+        let path = Path::new("video-decoders.toml");
+        let ok = "no_software = []\nviewer_sets_no_software = false";
+        assert!(VideoDecoderPolicy::parse(path, &format!("v4l2_m2m = []\n{ok}")).is_ok());
+        for bad in [
+            format!(
+                "v4l2_m2m = [{{ codec = \"h265\", max_width = 1920, max_height = 1088 }}]\n{ok}"
+            ),
+            format!("v4l2_m2m = [{{ codec = \"h264\", max_width = 0, max_height = 1088 }}]\n{ok}"),
+            format!(
+                "v4l2_m2m = [{{ codec = \"h264\", max_width = 1920, max_height = 1088 }}, \
+                 {{ codec = \"h264\", max_width = 1280, max_height = 720 }}]\n{ok}"
+            ),
+            format!("v4l2_m2m = [{{ codec = \"h264\" }}]\n{ok}"),
+            "v4l2_m2m = []\nno_software = [\"h265\"]\nviewer_sets_no_software = false".into(),
+            "v4l2_m2m = []\nno_software = [\"hevc\", \"hevc\"]\nviewer_sets_no_software = false"
+                .into(),
+            "v4l2_m2m = []\nno_software = [\"hevc\"]".into(),
+            "v4l2_m2m = []\nviewer_sets_no_software = true".into(),
+        ] {
+            assert!(VideoDecoderPolicy::parse(path, &bad).is_err(), "{bad}");
         }
     }
 
