@@ -215,6 +215,9 @@ struct tav {
     char hw_driver[160];
     /* The hardware decoder in use (see struct hw_backend); NULL: software. */
     const struct hw_backend *be;
+    /* The CPU must not decode the video (tav_open_opts.no_software), and
+     * it came to it: tav_next fails from then on. */
+    int no_sw, sw_refused;
 };
 
 static void err_str(int e, char *err, int len) {
@@ -292,14 +295,42 @@ static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelF
         if (*p == t->be->format)
             return *p;
     /* The hardware can't decode this one: let FFmpeg fall back to
-     * software (the first format that isn't a hardware one). */
+     * software (the first format that isn't a hardware one), unless the
+     * CPU must not decode it (tav_next fails before it does). A V4L2 M2M
+     * decoder is the hardware whatever memory its frames are in. */
     t->hw_active = 0;
+    if (t->no_sw && t->be != &m2m_backend)
+        t->sw_refused = 1;
     for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) {
         const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(*p);
         if (d && !(d->flags & AV_PIX_FMT_FLAG_HWACCEL))
             return *p;
     }
     return fmts[0];
+}
+
+/* Whether the options keep the CPU from decoding video of `codec`
+ * (FFmpeg's name, "hevc"): only when it may be decoded in hardware. */
+static int software_refused(const struct tav_open_opts *o, const char *codec) {
+    if (!o || !o->hwaccel)
+        return 0;
+    if (o->no_software_all)
+        return 1;
+    for (int i = 0; i < o->n_no_software; i++)
+        if (o->no_software[i] && !strcmp(o->no_software[i], codec))
+            return 1;
+    return 0;
+}
+
+/* Whether `codec` may decode on a device of `type`: FFmpeg has a hardware
+ * configuration for it with that device, or one that finds its own (ad
+ * hoc). None: it decodes in software whatever the device. */
+static int may_decode_on(const AVCodec *codec, enum AVHWDeviceType type) {
+    const AVCodecHWConfig *cfg;
+    for (int i = 0; (cfg = avcodec_get_hw_config(codec, i)); i++)
+        if (cfg->device_type == type || cfg->device_type == AV_HWDEVICE_TYPE_NONE)
+            return 1;
+    return 0;
 }
 
 /* The stateful V4L2 M2M decoder FFmpeg has for `id` ("h264_v4l2m2m"),
@@ -421,6 +452,11 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
              * player's ring uses fewer) while the next ones decode. */
             c->extra_hw_frames = 2 + 8;
             t->hw_active = 1;
+        }
+        /* Only the CPU could decode it, and it must not: said at once. */
+        if (t->no_sw && (!t->be || !may_decode_on(codec, t->be->device))) {
+            r = TAV_ENOSOFTWARE;
+            goto fail;
         }
     }
     r = avcodec_open2(c, codec, NULL);
@@ -588,6 +624,8 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
         if (t->synth_fps.num <= 0 || t->synth_fps.den <= 0)
             t->synth_fps = (AVRational){25, 1};
     }
+    if (t->vi >= 0)
+        t->no_sw = software_refused(o, avcodec_get_name(t->fmt->streams[t->vi]->codecpar->codec_id));
     if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel, o)) < 0) {
         failed = t->vi;
         goto fail;
@@ -612,6 +650,12 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
     if (t->be)
         t->be->describe(t, t->hw_driver, sizeof t->hw_driver);
     probe_hdr_metadata(t);
+    /* Its first frame, decoded for the metadata, came to the CPU. */
+    if (t->sw_refused) {
+        r = TAV_ENOSOFTWARE;
+        failed = t->vi;
+        goto fail;
+    }
     return t;
 fail:
     if (r == AVERROR_DECODER_NOT_FOUND && failed >= 0 && err && errlen > 0) {
@@ -619,6 +663,10 @@ fail:
         const AVCodecParameters *p = t->fmt->streams[failed]->codecpar;
         snprintf(err, errlen, "no %s decoder for %s", av_get_media_type_string(p->codec_type),
                  p->codec_id == AV_CODEC_ID_NONE ? "an unknown codec" : avcodec_get_name(p->codec_id));
+    } else if (r == TAV_ENOSOFTWARE && failed >= 0 && err && errlen > 0) {
+        /* Read by matte-av (software_refused): keep the words. */
+        snprintf(err, errlen, "software video decoding is off for %s",
+                 avcodec_get_name(t->fmt->streams[failed]->codecpar->codec_id));
     } else {
         err_str(r, err, errlen);
     }
@@ -1142,11 +1190,21 @@ static void preroll_packet(tav *t, const AVPacket *pkt) {
 
 int tav_next(tav *t, int64_t *pts_us) {
     for (;;) {
+        /* The video came to the CPU, which must not decode it. */
+        if (t->sw_refused)
+            return TAV_ENOSOFTWARE;
         /* Drain what the decoders already have. */
         if (t->vdec) {
             int r = receive(t, t->vdec, t->vi, &t->verr_run, pts_us);
             if (r < 0)
                 return r;
+            if (r == 1 && t->no_sw && t->be != &m2m_backend && !hw_frame(t, t->frame)) {
+                /* A decoder that never asks for a format (get_hw_format)
+                 * decoded it in software: not shown. */
+                av_frame_unref(t->frame);
+                t->sw_refused = 1;
+                return TAV_ENOSOFTWARE;
+            }
             if (r == 1) {
                 av_frame_unref(t->vlast);
                 t->frames_decoded++;
@@ -3136,5 +3194,9 @@ void tav_pcm_close(tav_pcm *p) {
 }
 
 void tav_strerror(int e, char *buf, int len) {
+    if (e == TAV_ENOSOFTWARE && buf && len > 0) {
+        snprintf(buf, len, "software video decoding is off");
+        return;
+    }
     av_strerror(e, buf, len);
 }

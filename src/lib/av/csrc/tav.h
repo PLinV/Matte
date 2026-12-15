@@ -164,7 +164,21 @@ struct tav_open_opts {
      * 0053), tried before the GPU's when `hwaccel` is on; `n_m2m` of them. */
     const struct tav_m2m *m2m;
     int n_m2m;
+    /* Video the CPU must not decode (issue #126), when `hwaccel` is on:
+     * every codec with `no_software_all`, else the `n_no_software` codecs
+     * listed (FFmpeg's names, "hevc"). A stream of one of them that no
+     * hardware decoder takes fails with TAV_ENOSOFTWARE: tav_open_ex when
+     * it is known then (no hardware decoder for it, or HDR video whose
+     * first frame is decoded at open), else tav_next at its first frame. */
+    int no_software_all;
+    const char *const *no_software;
+    int n_no_software;
 };
+
+/* The video can't be decoded but by the CPU, and the options keep the CPU
+ * from decoding it (tav_open_opts.no_software): FFmpeg's error tag 'NOSW'.
+ * tav_open_ex says "software video decoding is off for <codec>". */
+#define TAV_ENOSOFTWARE (-0x57534F4E)
 
 /* `hwaccel`: decode video in hardware when it can (a V4L2 M2M decoder the
  * options list, else VA-API, else DRM-PRIME). */
@@ -181,9 +195,10 @@ int tav_set_video_output(tav *t, int w, int h);
  * used. */
 int tav_set_audio_output(tav *t, int rate, int channels, int bits);
 /* Decode until the next frame: TAV_VIDEO, TAV_AUDIO (pts in *pts_us, from
- * the file's start), TAV_EOF, <0 error: the file can't be read further, or
- * a decoder failed everything for a long run (corrupt packets and frames
- * are skipped and counted in tav_info.decode_errors). */
+ * the file's start), TAV_EOF, <0 error: the file can't be read further, a
+ * decoder failed everything for a long run (corrupt packets and frames
+ * are skipped and counted in tav_info.decode_errors), or the video came to
+ * the CPU, which the options keep from decoding it (TAV_ENOSOFTWARE). */
 int tav_next(tav *t, int64_t *pts_us);
 /* The last video frame, converted into dst (out_w x out_h, `stride` bytes per row). */
 int tav_video(tav *t, uint8_t *dst, int stride);

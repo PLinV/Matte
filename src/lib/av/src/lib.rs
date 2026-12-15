@@ -77,6 +77,42 @@ struct RawOpenOpts {
     hw_device: *const c_char,
     m2m: *const RawM2m,
     n_m2m: c_int,
+    no_software_all: c_int,
+    no_software: *const *const c_char,
+    n_no_software: c_int,
+}
+
+/// `TAV_ENOSOFTWARE` (tav.h): the CPU would decode the video, and must not.
+const TAV_ENOSOFTWARE: c_int = -0x5753_4F4E;
+
+/// What the error of a video the CPU must not decode starts with, before
+/// the codec's name; tav.c's own words when it is known at open.
+const SOFTWARE_OFF: &str = "software video decoding is off for ";
+
+/// Video the CPU may decode, for a title opened with `hwaccel` (issue
+/// #126): with no hardware decoder for it, a video the CPU must not decode
+/// isn't played (it fails at open, or at its first frame).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SoftwareVideo {
+    /// Any: the CPU decodes what the hardware can't.
+    #[default]
+    Allowed,
+    /// None: only what a hardware decoder takes plays.
+    Refused,
+    /// Any but these codecs (FFmpeg's names, "hevc").
+    RefusedFor(Vec<String>),
+}
+
+/// The codec of a video not played because the CPU must not decode it
+/// ([`SoftwareVideo`]), from the error opening or decoding it gave (the
+/// error itself, or a message around it); None for any other error.
+pub fn software_refused(error: &str) -> Option<&str> {
+    let at = error.find(SOFTWARE_OFF)? + SOFTWARE_OFF.len();
+    let rest = &error[at..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    Some(&rest[..end]).filter(|c| !c.is_empty())
 }
 
 /// `tav_m2m` (tav.h).
@@ -601,6 +637,9 @@ pub struct OpenOptions {
     /// Opening a path: the protocols FFmpeg may use for it, comma-separated
     /// ("file": a playlist can't name a URL). None: FFmpeg's default.
     pub protocols: Option<String>,
+    /// With `hwaccel`: video the CPU may decode when no hardware decoder
+    /// takes it. Without, the CPU decodes everything.
+    pub software_video: SoftwareVideo,
 }
 
 impl Default for OpenOptions {
@@ -612,6 +651,7 @@ impl Default for OpenOptions {
             video: true,
             audio: true,
             protocols: None,
+            software_video: SoftwareVideo::Allowed,
         }
     }
 }
@@ -800,6 +840,15 @@ impl Media {
             .map(|c| CString::new(c.codec.as_str()).map_err(|e| e.to_string()))
             .collect::<Result<Vec<_>, _>>()?;
         let m2m_raw = raw_m2m(&m2m, &m2m_names);
+        let no_software_names = match &o.software_video {
+            SoftwareVideo::RefusedFor(codecs) => codecs
+                .iter()
+                .map(|c| CString::new(c.as_str()).map_err(|e| e.to_string()))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => Vec::new(),
+        };
+        let no_software: Vec<*const c_char> =
+            no_software_names.iter().map(|c| c.as_ptr()).collect();
         let raw = RawOpenOpts {
             hwaccel: o.hwaccel as c_int,
             format: format.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
@@ -815,6 +864,13 @@ impl Media {
                 m2m_raw.as_ptr()
             },
             n_m2m: m2m_raw.len() as c_int,
+            no_software_all: (o.software_video == SoftwareVideo::Refused) as c_int,
+            no_software: if no_software.is_empty() {
+                std::ptr::null()
+            } else {
+                no_software.as_ptr()
+            },
+            n_no_software: no_software.len() as c_int,
         };
         let mut err = [0 as c_char; 256];
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
@@ -989,6 +1045,8 @@ impl Media {
             2 => Ok(Frame::Audio(pts)),
             // Some demuxers take a failed read for the end of the file.
             0 => self.source_error().map_or(Ok(Frame::End), Err),
+            // As tav.c says it at open.
+            TAV_ENOSOFTWARE => Err(format!("{SOFTWARE_OFF}{}", self.info().video_codec)),
             e => Err(self.source_error().unwrap_or_else(|| av_error(e))),
         }
     }
@@ -1622,6 +1680,79 @@ mod tests {
         let d = m.info().details;
         if !d.hw_driver.starts_with("V4L2 M2M") {
             assert_eq!(d.frame_format, "yuv420p", "{d:?}");
+        }
+    }
+
+    /// Video the CPU must not decode (issue #126) isn't opened when no
+    /// hardware decoder takes it; other codecs, and titles opened without
+    /// hardware decoding, still decode in software.
+    #[test]
+    fn video_the_cpu_must_not_decode_is_refused() {
+        assert_eq!(
+            software_refused("software video decoding is off for hevc"),
+            Some("hevc")
+        );
+        assert_eq!(
+            software_refused("software video decoding is off for "),
+            None
+        );
+        assert_eq!(
+            software_refused("Can't play this: software video decoding is off for mpeg2video"),
+            Some("mpeg2video")
+        );
+        assert_eq!(
+            software_refused("video: software video decoding is off for h264 (x)"),
+            Some("h264")
+        );
+        assert_eq!(software_refused("no video decoder for hevc"), None);
+        // FFV1: no GPU decodes it through VA-API or DRM, so whatever this
+        // machine has, only the CPU could.
+        let Some(path) = clip(
+            "nosw.mkv",
+            &["testsrc2=size=320x240:rate=25:duration=1"],
+            &["-c:v", "ffv1"],
+        ) else {
+            return;
+        };
+        let path = path.to_str().unwrap();
+        let open = |hwaccel, software_video| {
+            Media::open_with(
+                path,
+                &OpenOptions {
+                    hwaccel,
+                    software_video,
+                    ..OpenOptions::default()
+                },
+            )
+        };
+        for refused in [
+            SoftwareVideo::Refused,
+            SoftwareVideo::RefusedFor(vec!["h264".into(), "ffv1".into()]),
+        ] {
+            let e = open(true, refused.clone()).err().expect("refused");
+            assert_eq!(e, "software video decoding is off for ffv1", "{refused:?}");
+            assert_eq!(software_refused(&e), Some("ffv1"));
+        }
+        for allowed in [
+            (true, SoftwareVideo::Allowed),
+            (true, SoftwareVideo::RefusedFor(vec!["hevc".into()])),
+            (false, SoftwareVideo::Refused),
+        ] {
+            let mut m = open(allowed.0, allowed.1.clone()).unwrap();
+            m.set_video_output(320, 240);
+            let mut frame = vec![0u8; 320 * 240 * 4];
+            let mut videos = 0;
+            loop {
+                match m.next_frame().unwrap() {
+                    Frame::Video(_) => {
+                        m.video(&mut frame, 320 * 4).unwrap();
+                        videos += 1;
+                    }
+                    Frame::Audio(_) => {}
+                    Frame::End => break,
+                }
+            }
+            assert_eq!(videos, 25, "{allowed:?}");
         }
     }
 
