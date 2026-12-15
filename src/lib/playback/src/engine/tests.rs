@@ -11,6 +11,86 @@ use matte_ipc::PlayerEvent;
 use matte_ipc::{CustomInput, DynamicRange, PlaybackStats, PlayerInput, VideoStats};
 use matte_media::video::{mono_ns, Pick};
 
+/// What the CPU may decode (decision 0063): the setting, the board's list,
+/// the viewer's where the board lets them have one.
+#[test]
+fn software_video_follows_the_setting_and_the_board() {
+    use matte_av::SoftwareVideo as V;
+    use matte_settings::SoftwareDecoding as S;
+    let path = std::path::Path::new("video-decoders.toml");
+    let policy = |viewer: bool| {
+        matte_policy::VideoDecoderPolicy::parse(
+            path,
+            &format!("v4l2_m2m = []\nno_software = [\"hevc\"]\nviewer_sets_no_software = {viewer}"),
+        )
+    };
+    let unreadable = || matte_policy::VideoDecoderPolicy::parse(path, "v4l2_m2m = [");
+    let mine = ["av1".to_string(), "vp9".to_string()];
+    for viewer in [false, true] {
+        assert_eq!(
+            super::software_video_for(S::Allowed, None, policy(viewer)),
+            V::Allowed
+        );
+        assert_eq!(
+            super::software_video_for(S::Disallowed, Some(&mine[..]), policy(viewer)),
+            V::Refused
+        );
+        assert_eq!(
+            super::software_video_for(S::Partial, None, policy(viewer)),
+            V::RefusedFor(vec!["hevc".into()])
+        );
+    }
+    assert_eq!(
+        super::software_video_for(S::Partial, Some(&mine[..]), policy(false)),
+        V::RefusedFor(vec!["hevc".into()]),
+        "a Pi: the board's list"
+    );
+    assert_eq!(
+        super::software_video_for(S::Partial, Some(&mine[..]), policy(true)),
+        V::RefusedFor(mine.to_vec()),
+        "a PC: the viewer's"
+    );
+    assert_eq!(
+        super::software_video_for(S::Partial, Some(&[] as &[String]), policy(true)),
+        V::Allowed,
+        "a PC, every codec allowed"
+    );
+    assert_eq!(
+        super::software_video_for(S::Partial, None, unreadable()),
+        V::Allowed
+    );
+    assert_eq!(
+        super::software_video_for(S::Disallowed, None, unreadable()),
+        V::Refused
+    );
+}
+
+/// Video the CPU must not decode: the viewer reads why, and where to
+/// change it; other failures keep the shell's words.
+#[test]
+fn a_refused_video_is_explained() {
+    let PlayerEvent::Error { message, plain } =
+        super::cant_play("software video decoding is off for hevc")
+    else {
+        panic!("an error");
+    };
+    assert_eq!(
+        message,
+        "Can't play this: software video decoding is off for hevc"
+    );
+    assert_eq!(
+        plain.as_deref(),
+        Some(
+            "HEVC video can't be decoded in hardware here, and software decoding is off for it \
+             (Settings > Display)."
+        )
+    );
+    let PlayerEvent::Error { plain, .. } = super::cant_play("no video decoder for prores") else {
+        panic!("an error");
+    };
+    assert_eq!(plain, None);
+}
+
 #[test]
 fn live_audio_has_a_short_decode_queue() {
     let normal = PlayerInput::container("film.mkv", vec![]);
@@ -619,7 +699,7 @@ fn a_queue_plays_through_the_api_at_its_pace() {
             PlayerEvent::Probed {
                 id: 3, duration_ms, ..
             } => assert!(duration_ms > 900),
-            PlayerEvent::Error { message } => panic!("{message}"),
+            PlayerEvent::Error { message, .. } => panic!("{message}"),
             PlayerEvent::State {
                 state: PlaybackState::Ended,
             } => {

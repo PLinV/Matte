@@ -688,7 +688,9 @@ impl Shell {
 
     /// The player failed while live TV plays: the session stays (whether
     /// to zap on is the viewer's to decide). True if it was live.
-    pub(super) fn live_player_failed(&mut self, why: String) -> bool {
+    /// `plain`: the player's words for the viewer, shown as they are
+    /// (decision 0062).
+    pub(super) fn live_player_failed(&mut self, why: String, plain: Option<String>) -> bool {
         let Some(tune) = self.live.session.as_ref().map(|s| s.tune) else {
             return false;
         };
@@ -696,6 +698,9 @@ impl Shell {
         self.host.video(None);
         self.player.video = false;
         self.live_failed(tune, why);
+        if let (Some(plain), Some(s)) = (plain, self.live.session.as_mut()) {
+            s.error = Some(plain);
+        }
         true
     }
 

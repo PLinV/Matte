@@ -611,9 +611,7 @@ fn open(
             inner.send(PlayerEvent::State {
                 state: PlaybackState::Idle,
             });
-            inner.send(PlayerEvent::Error {
-                message: format!("Can't play this: {message}"),
-            });
+            inner.send(cant_play(&message));
         }
     }
 }

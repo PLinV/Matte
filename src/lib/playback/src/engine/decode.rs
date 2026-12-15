@@ -730,9 +730,7 @@ pub(super) fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                 }
                 if !(sh.closed)() {
                     log::error!("decode error: {e}");
-                    (sh.send)(PlayerEvent::Error {
-                        message: format!("Can't play this: {e}"),
-                    });
+                    (sh.send)(cant_play(&e));
                 }
                 sh.eof.store(true, Ordering::Relaxed);
                 sh.stop.store(true, Ordering::Relaxed);

@@ -130,7 +130,11 @@ fn open_part(
         video,
         audio,
         protocols: Some(LOCAL_PROTOCOLS.into()),
-        software_video: matte_av::SoftwareVideo::Allowed,
+        software_video: if video {
+            software_video()
+        } else {
+            matte_av::SoftwareVideo::Allowed
+        },
     };
     if is_remote(&spec.uri) {
         let stream = Stream::open(&spec.uri, spec.headers.clone(), closed.clone())?;

@@ -530,7 +530,7 @@ impl Shell {
             }
             PlayerEvent::State { state } => {
                 if state == PlaybackState::Ended
-                    && self.live_player_failed("The channel stopped broadcasting".into())
+                    && self.live_player_failed("The channel stopped broadcasting".into(), None)
                 {
                     return;
                 }
@@ -572,8 +572,8 @@ impl Shell {
                 }
             }
             // Live TV: the channel says it can't play, the viewer zaps on.
-            PlayerEvent::Error { message } if self.live.session.is_some() => {
-                self.live_player_failed(message);
+            PlayerEvent::Error { message, plain } if self.live.session.is_some() => {
+                self.live_player_failed(message, plain);
             }
             PlayerEvent::LookedUp { id, tags, cover } => self.music_looked_up(id, tags, cover),
             PlayerEvent::Probed {
@@ -581,17 +581,21 @@ impl Shell {
                 tags,
                 duration_ms,
             } => self.music_probed(id, tags, duration_ms),
-            PlayerEvent::Error { message } if self.music_on() => {
+            PlayerEvent::Error { message, .. } if self.music_on() => {
                 log::warn!("music: can't play: {message}");
                 self.music_failed(matte_settings::reason_or(
                     message,
                     "Couldn't play this piece.",
                 ))
             }
-            PlayerEvent::Error { message } => {
+            PlayerEvent::Error { message, plain } => {
                 log::warn!("player: {message}");
+                // The player's words for the viewer, when it has some
+                // (decision 0062: what they can act on shows as it is).
                 self.toast(
-                    matte_settings::reason_or(&message, "Couldn't play this video."),
+                    plain.unwrap_or_else(|| {
+                        matte_settings::reason_or(&message, "Couldn't play this video.")
+                    }),
                     2,
                 );
                 if self.nav.screen == Screen::Player {

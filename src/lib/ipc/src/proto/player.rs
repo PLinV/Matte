@@ -727,6 +727,11 @@ pub enum PlayerEvent {
     },
     Error {
         message: String,
+        /// What the viewer reads, when the player words it for them: a
+        /// failure they can act on (decision 0062), shown whatever Show
+        /// error details says. None: the shell's own words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plain: Option<String>,
     },
     /// The tracks in use (`Track::index`); after `Opened` and after every
     /// change.

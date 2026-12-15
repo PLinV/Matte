@@ -284,7 +284,7 @@ impl Shell {
             PlayerEvent::State {
                 state: PlaybackState::Ended,
             } => self.stream_stop(None, false),
-            PlayerEvent::Error { message } => {
+            PlayerEvent::Error { message, .. } => {
                 log::warn!("stream: {message}");
                 self.stream_stop(Some(message.clone()), false);
             }

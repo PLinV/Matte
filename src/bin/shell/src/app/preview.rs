@@ -199,7 +199,7 @@ impl Shell {
             PlayerEvent::DisplayPlan { title: t, .. } if *t == title => {
                 self.services.player(PlayerCommand::Play)
             }
-            PlayerEvent::Error { message } => {
+            PlayerEvent::Error { message, .. } => {
                 log::info!("preview: {message}");
                 self.preview_reader_stop();
             }

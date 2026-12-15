@@ -258,6 +258,7 @@ pub(super) fn open_disc(at: &matte_disc::Location) -> Result<Media, String> {
         &matte_av::OpenOptions {
             hwaccel: true,
             format: Some(at.kind.format().into()),
+            software_video: software_video(),
             ..Default::default()
         },
     )
@@ -476,6 +477,13 @@ impl Session {
         // preview or the policy says no (then a little, as any stream).
         let kept = keep.clone().unwrap_or_default();
         let mut timeshift = None;
+        // Video decoded in hardware when it can, by the CPU when the
+        // settings let it.
+        let hwaccel = || matte_av::OpenOptions {
+            hwaccel: true,
+            software_video: software_video(),
+            ..Default::default()
+        };
         let mut media = match input {
             PlayerInput::Container { headers, .. } => {
                 let media = if remote {
@@ -510,13 +518,13 @@ impl Session {
                             error: None,
                         })
                     };
-                    Media::open_source(source, true)?
+                    Media::open_source_with(source, &hwaccel())?
                 } else if let Some(at) = matte_disc::Location::parse(uri) {
                     open_disc(&at)?
                 } else if let Some(at) = matte_cdda::Location::parse(uri) {
                     open_cd(matte_cdda::Reader::open(&at)?)?
                 } else {
-                    Media::open(path, true)?
+                    Media::open_with(path, &hwaccel())?
                 };
                 Pipeline::container(media)
             }
@@ -1076,6 +1084,63 @@ impl Drop for Session {
 pub(super) fn gpu_kernel_driver() -> String {
     let node = matte_av::hw_device().unwrap_or_else(|| "/dev/dri/renderD128".into());
     matte_display::gpu::node_driver(std::path::Path::new(&node))
+}
+
+/// Video the CPU may decode (decision 0063), as the settings and the
+/// board's policy say when a title opens.
+pub(super) fn software_video() -> matte_av::SoftwareVideo {
+    let mut settings = matte_settings::Reader::new();
+    let s = settings.get();
+    software_video_for(
+        s.software_decoding,
+        s.no_software_codecs.as_deref(),
+        matte_policy::VideoDecoderPolicy::load(),
+    )
+}
+
+/// What `mode` lets the CPU decode, with the viewer's list (`chosen`) and
+/// the board's policy. A policy that can't be read lists nothing.
+pub(super) fn software_video_for(
+    mode: matte_settings::SoftwareDecoding,
+    chosen: Option<&[String]>,
+    policy: Result<matte_policy::VideoDecoderPolicy, matte_policy::PolicyError>,
+) -> matte_av::SoftwareVideo {
+    use matte_av::SoftwareVideo as V;
+    use matte_settings::SoftwareDecoding as S;
+    match mode {
+        S::Allowed => V::Allowed,
+        S::Disallowed => V::Refused,
+        S::Partial => match policy {
+            Ok(p) => match p.no_software_in_effect(chosen) {
+                [] => V::Allowed,
+                codecs => V::RefusedFor(codecs.to_vec()),
+            },
+            Err(e) => {
+                log::warn!("video decoders: {e}; the CPU decodes any video");
+                V::Allowed
+            }
+        },
+    }
+}
+
+/// The event for a title that can't be played, `message` saying why; with
+/// words for the viewer when they can do something about it: video the
+/// CPU must not decode (decision 0063).
+pub(super) fn cant_play(message: &str) -> PlayerEvent {
+    PlayerEvent::Error {
+        message: format!("Can't play this: {message}"),
+        plain: matte_av::software_refused(message).map(software_refused_words),
+    }
+}
+
+/// What the viewer reads when a video of `codec` (FFmpeg's name) isn't
+/// played: no hardware decoder takes it, and the CPU must not decode it.
+pub(super) fn software_refused_words(codec: &str) -> String {
+    format!(
+        "{} video can't be decoded in hardware here, and software decoding is off for it \
+         (Settings > Display).",
+        matte_policy::codec_label(codec)
+    )
 }
 
 /// The viewer's look for text subtitles, from the settings.

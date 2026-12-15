@@ -189,7 +189,7 @@ impl Shell {
             PlayerEvent::State {
                 state: PlaybackState::Ended,
             } => self.audio_stop(None),
-            PlayerEvent::Error { message } => {
+            PlayerEvent::Error { message, .. } => {
                 log::warn!("audio: {message}");
                 self.audio_stop(Some(message.clone()));
             }
