@@ -360,6 +360,35 @@ impl SubtitleBackground {
     }
 }
 
+/// Whether the CPU decodes video no hardware decoder takes (issue #126,
+/// decision 0063). It can't keep up with every codec: a video that would
+/// stutter isn't played, and the viewer is told why.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SoftwareDecoding {
+    /// Always.
+    Allowed,
+    /// Not for the codecs the board's CPU can't decode in time
+    /// (video-decoders.toml), or the viewer's list where the board lets
+    /// them have one (`Settings::no_software_codecs`).
+    #[default]
+    Partial,
+    /// Never: only what a hardware decoder takes plays.
+    Disallowed,
+}
+
+impl SoftwareDecoding {
+    pub const ALL: [Self; 3] = [Self::Allowed, Self::Partial, Self::Disallowed];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Allowed => "Allowed",
+            Self::Partial => "Partially allowed",
+            Self::Disallowed => "Disallowed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -389,6 +418,14 @@ pub struct Settings {
     pub subtitle_size: SubtitleSize,
     pub subtitle_colour: SubtitleColour,
     pub subtitle_background: SubtitleBackground,
+    /// Whether the CPU decodes video no hardware decoder takes (decision
+    /// 0063), read by the player when a title opens.
+    pub software_decoding: SoftwareDecoding,
+    /// The codecs the CPU doesn't decode while that is Partial, as the
+    /// viewer set them (FFmpeg's names), on a board that lets them
+    /// (video-decoders.toml); `None`: the board's list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_software_codecs: Option<Vec<String>>,
     /// Show the shell's measured UI rendering rate on screen.
     pub show_ui_fps: bool,
     /// Show the box's CPU, memory, load and temperature on screen.
@@ -503,6 +540,8 @@ impl Default for Settings {
             subtitle_size: SubtitleSize::Default,
             subtitle_colour: SubtitleColour::White,
             subtitle_background: SubtitleBackground::Outline,
+            software_decoding: SoftwareDecoding::Partial,
+            no_software_codecs: None,
             show_ui_fps: false,
             show_system_stats: false,
             show_error_details: false,
@@ -994,6 +1033,39 @@ mod tests {
         // A file from before setup existed: a box in use.
         let old: Settings = toml::from_str("reduce_motion = true\n").unwrap();
         assert!(old.setup_done());
+    }
+
+    #[test]
+    fn software_decoding_defaults_and_round_trips() {
+        // Files from before the setting: Partially allowed, the board's list.
+        let old: Settings = toml::from_str("screen_saver_minutes = 5").unwrap();
+        assert_eq!(old.software_decoding, SoftwareDecoding::Partial);
+        assert_eq!(old.no_software_codecs, None);
+        let text = toml::to_string(&Settings::default()).unwrap();
+        assert!(text.contains("software_decoding = \"partial\""), "{text}");
+        assert!(!text.contains("no_software_codecs"), "{text}");
+        for (mode, codecs) in [
+            (SoftwareDecoding::Allowed, None),
+            (SoftwareDecoding::Disallowed, None),
+            (SoftwareDecoding::Partial, Some(vec![])),
+            (
+                SoftwareDecoding::Partial,
+                Some(vec!["hevc".into(), "av1".into()]),
+            ),
+        ] {
+            let s = Settings {
+                software_decoding: mode,
+                no_software_codecs: codecs.clone(),
+                ..Settings::default()
+            };
+            let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+            assert_eq!(
+                (back.software_decoding, back.no_software_codecs),
+                (mode, codecs)
+            );
+        }
+        let s: Settings = toml::from_str("software_decoding = \"disallowed\"").unwrap();
+        assert_eq!(s.software_decoding, SoftwareDecoding::Disallowed);
     }
 
     #[test]
