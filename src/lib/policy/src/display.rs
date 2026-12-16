@@ -38,6 +38,9 @@ pub struct DisplayPolicy {
     pub keep_firmware_mode: bool,
     /// What draws the UI (decision 0044).
     pub renderer: Renderer,
+    /// Native panel modes to try before the firmware and ordinary UI list.
+    #[serde(default)]
+    pub native_ui: Vec<ModeSpec>,
     pub ui: Vec<ModeSpec>,
     pub playback: Vec<PlaybackModes>,
     pub refresh_matching: RefreshMatching,
@@ -139,6 +142,7 @@ impl DisplayPolicy {
         if self
             .ui
             .iter()
+            .chain(&self.native_ui)
             .any(|m| bad_rate(m.refresh) || m.width == 0 || m.height == 0)
         {
             return Err(invalid(path, "`ui` contains an invalid mode"));

@@ -20,6 +20,28 @@ fn tv() -> Vec<Mode> {
 }
 
 #[test]
+fn native_panel_and_manual_override() {
+    let p = policy();
+    let panel = Mode::new(2560, 1440, 59.9986);
+    let uhd = Mode::new(3840, 2160, 60.0);
+    let fast = Mode::new(2560, 1440, 120.0);
+    let offered = [uhd, panel, fast];
+    let auto = choose_auto_ui_mode(&p, &offered, Some(uhd), Some(panel.size())).unwrap();
+    assert_eq!(auto, panel);
+    assert_eq!(
+        apply_preferences(&offered, auto, None, Some(120.0)),
+        Some(fast)
+    );
+    assert_eq!(
+        apply_preferences(&offered, auto, Some(uhd.size()), None),
+        Some(uhd)
+    );
+    assert_eq!(choose_auto_ui_mode(&p, &offered, None, None), Some(uhd));
+    assert_eq!(native_ui_mode(&p, &offered, Some(uhd.size())), None);
+    assert_eq!(native_ui_mode(&p, &[uhd, fast], Some(panel.size())), None);
+}
+
+#[test]
 fn keeps_acceptable_firmware_mode() {
     let cur = Mode::new(1920, 1080, 60.0);
     assert_eq!(
@@ -236,7 +258,7 @@ fn a_panel_no_ui_mode_fits_runs_at_its_own_mode() {
         Mode::new(1366, 768, 40.0),
         Mode::new(1024, 768, 60.0),
     ];
-    assert_eq!(choose_auto_ui_mode(&policy(), &panel, None), None);
+    assert_eq!(choose_auto_ui_mode(&policy(), &panel, None, None), None);
     assert_eq!(
         choose_ui_mode(&policy(), &panel, None, None, None),
         Some(Mode::new(1366, 768, 60.02))

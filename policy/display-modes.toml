@@ -4,7 +4,7 @@
 # appears here; everything else is ignored. Refresh rates are listed exactly
 # (23.976 is not 24).
 
-# At boot the shell keeps whatever mode the firmware left on the screen if it
+# After checking native_ui the shell keeps the firmware mode if it
 # is acceptable, so the TV does not blank. Only if it is not acceptable do we
 # pick the best mode from the list below.
 # Outputs the shell may use, in order of preference (kernel connector type
@@ -16,6 +16,13 @@
 outputs = ["HDMI-A", "DP", "DVI-D", "eDP"]
 
 keep_firmware_mode = true
+
+# Prefer these modes only when the connector marks their size as native.
+# Some 1440p monitors also accept a 2160p signal and scale it back down.
+native_ui = [
+  { width = 2560, height = 1440, refresh = 60.0 },
+  { width = 2560, height = 1440, refresh = 59.94 },
+]
 
 # What draws the UI (docs/decisions/0044-rendering.md):
 #   "gpu"       the GPU, with OpenGL ES (Mesa's driver for it). If it can't

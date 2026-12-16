@@ -84,8 +84,15 @@ fn rate(
         plan.rate_note = matte_i18n::tr!("None");
         return;
     };
-    let offered: Vec<Mode> = caps.offered.iter().copied().map(mode).collect();
+    let mut offered: Vec<Mode> = caps.offered.iter().copied().map(mode).collect();
     let current = mode(caps.current);
+    // Keep the panel at its native size during playback, including when
+    // a 4K source would otherwise trigger a switch to an oversize input.
+    if matte_display::modes::native_ui_mode(policy, &offered, caps.native)
+        .is_some_and(|m| m.size() == current.size())
+    {
+        offered.retain(|m| m.size() == current.size());
+    }
     let size = (info.width, info.height);
     match choose_playback_output(
         policy,
@@ -184,6 +191,7 @@ mod tests {
         DisplayCaps {
             offered,
             current: wm(1920, 1080, 60.0),
+            native: None,
             vrr: None,
             tv_vrr: false,
             gpu_vrr: false,
@@ -224,6 +232,24 @@ mod tests {
             sample_rate: 0,
             sample_bits: 0,
         }
+    }
+
+    #[test]
+    fn native_panel_keeps_its_size_for_uhd_input() {
+        let mut c = caps();
+        c.current = wm(2560, 1440, 60.0);
+        c.offered.extend([c.current, wm(3840, 2160, 60.0)]);
+        let mut video = info((24, 1), DynamicRange::Sdr);
+        video.width = 3840;
+        video.height = 2160;
+        let output = |caps: &DisplayCaps| {
+            plan(&video, Some(caps), Some(&policy()), settings()).mode
+        };
+        assert_eq!(output(&c), Some(wm(3840, 2160, 60.0)));
+        c.native = Some((2560, 1440));
+        assert_eq!(output(&c), None);
+        c.current = wm(3840, 2160, 60.0);
+        assert_eq!(output(&c), None);
     }
 
     #[test]

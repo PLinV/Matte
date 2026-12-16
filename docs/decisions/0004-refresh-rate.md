@@ -42,6 +42,13 @@ only decides Auto. Interlaced and double-scan modes are dropped (1080i would
 read as a second 60 Hz). Playback matching switches away from the rate and
 comes back to it.
 
+For a monitor that marks 2560×1440 as preferred and offers it at 60 or
+59.94 Hz, Auto tries that size before keeping a firmware mode or using
+the TV list. These monitors can accept 2160p and shrink it internally.
+While at that native size the player matches rates at the same size,
+even for a 2160p video. A manual 2160p selection still works. Without a
+matching preferred mode the existing resolution policy applies.
+
 A new resolution gets new scanout buffers; the 1920x1080 UI is scaled to
 fit (2/3 at 720p, 2x at 2160p) and, on a screen that isn't 16:9, centred
 with black bars. A resolution change keeps the saved rate when the TV

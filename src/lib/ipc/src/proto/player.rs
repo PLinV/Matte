@@ -184,6 +184,9 @@ pub struct DisplayCaps {
     /// Every mode the TV offers, and the one it is in.
     pub offered: Vec<crate::app::WireMode>,
     pub current: crate::app::WireMode,
+    /// Preferred panel size from the connector, if declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<(u32, u32)>,
     /// The VRR range usable now: declared by the TV and driven by the GPU.
     pub vrr: Option<(f64, f64)>,
     /// The TV declares a VRR range / the GPU can drive VRR (for the reason

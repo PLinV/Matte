@@ -1,7 +1,7 @@
 //! Display ownership through KMS.
 //!
 //! The shell opens the DRM device, picks the connected connector, decides the
-//! mode with [`crate::modes::choose_ui_mode`] and presents frames in one of
+//! mode with [`crate::modes::choose_auto_ui_mode`] and presents frames in one of
 //! two ways, see [`Present`]. HDR metadata (HDR_OUTPUT_METADATA, Colorspace,
 //! max bpc) is set through the same device. Video decoded on the GPU can go
 //! on its own plane, the UI on one above it (`planes`, decision 0017);
@@ -47,6 +47,18 @@ fn exact_refresh(m: &drm::control::Mode) -> f64 {
     }
     let hz = m.clock() as f64 * 1000.0 / (htotal as f64 * vtotal as f64);
     (hz * 1000.0).round() / 1000.0
+}
+
+/// The size the EDID marks preferred: the panel's own.
+fn preferred_panel(modes: &[drm::control::Mode]) -> Option<(u32, u32)> {
+    modes
+        .iter()
+        .find(|m| {
+            usable(m)
+                && m.mode_type()
+                    .contains(drm::control::ModeTypeFlags::PREFERRED)
+        })
+        .map(|m| to_mode(m).size())
 }
 
 /// Modes the box can use: progressive only. Interlaced and double-scan
@@ -244,13 +256,7 @@ impl KmsDisplay {
         let usable_modes: Vec<drm::control::Mode> =
             conn.modes().iter().filter(|m| usable(m)).copied().collect();
         let offered: Vec<Mode> = usable_modes.iter().map(to_mode).collect();
-        let native = usable_modes
-            .iter()
-            .find(|m| {
-                m.mode_type()
-                    .contains(drm::control::ModeTypeFlags::PREFERRED)
-            })
-            .map(|m| to_mode(m).size());
+        let native = preferred_panel(&usable_modes);
 
         // The CRTC currently driving this connector (firmware/boot state).
         let current_crtc = conn
@@ -401,10 +407,11 @@ fn pick_connector(
         .iter()
         .find(|c| {
             let offered: Vec<Mode> = c.modes().iter().filter(|m| usable(m)).map(to_mode).collect();
-            let ok = modes::choose_auto_ui_mode(policy, &offered, None).is_some();
+            let native = preferred_panel(c.modes());
+            let ok = modes::choose_auto_ui_mode(policy, &offered, None, native).is_some();
             if !ok {
                 log::warn!(
-                    "display: {}-{} skipped: none of its {} modes is in display-modes.toml `ui`",
+                    "display: {}-{} skipped: none of its {} modes matches the UI policy",
                     c.interface().as_str(),
                     c.interface_id(),
                     offered.len()
@@ -434,7 +441,8 @@ fn choose_start_mode(
     preferred_hz: Option<f64>,
 ) -> io::Result<(Mode, drm::control::Mode)> {
     let firmware = current_mode.as_ref().map(to_mode);
-    let auto = match modes::choose_auto_ui_mode(policy, offered, firmware) {
+    let native = preferred_panel(usable_modes);
+    let auto = match modes::choose_auto_ui_mode(policy, offered, firmware, native) {
         Some(m) => m,
         None => {
             let m = modes::native_mode(offered)
@@ -449,8 +457,7 @@ fn choose_start_mode(
         }
     };
     let wanted =
-        modes::choose_ui_mode(policy, offered, firmware, preferred_size, preferred_hz)
-            .unwrap_or(auto);
+        modes::apply_preferences(offered, auto, preferred_size, preferred_hz).unwrap_or(auto);
     if let Some((w, h)) = preferred_size.filter(|&s| s != wanted.size()) {
         log::warn!(
             "display: preferred {w}x{h} isn't offered; using {}",

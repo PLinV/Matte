@@ -307,6 +307,7 @@ impl Shell {
         Some(DisplayCaps {
             offered: d.offered.iter().copied().map(wire).collect(),
             current: wire(d.mode),
+            native: d.native,
             vrr: d.vrr(),
             tv_vrr: d.tv_vrr.is_some(),
             gpu_vrr: d.vrr_capable,
