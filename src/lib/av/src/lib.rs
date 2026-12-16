@@ -1683,6 +1683,33 @@ mod tests {
         }
     }
 
+    /// When the CPU must not decode a video, the decoder that uses the GPU
+    /// opens it, even where FFmpeg's default one is software only (AV1's
+    /// dav1d); never a V4L2 M2M one, which only the board's list chooses.
+    #[test]
+    fn video_the_cpu_must_not_decode_opens_with_a_hardware_decoder() {
+        extern "C" {
+            fn tav_decoder_on(codec: *const c_char, device: *const c_char) -> *const c_char;
+        }
+        let on = |codec: &str, device: &str| {
+            let (codec, device) = (CString::new(codec).unwrap(), CString::new(device).unwrap());
+            let name = unsafe { tav_decoder_on(codec.as_ptr(), device.as_ptr()) };
+            (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) }.to_str().unwrap())
+        };
+        assert_eq!(on("ffv1", "vaapi"), None, "no GPU decodes it");
+        assert_eq!(on("nonsense", "vaapi"), None);
+        for codec in ["h264", "hevc", "mpeg2video", "mpeg4", "vc1", "vp8", "vp9"] {
+            let name = on(codec, "drm");
+            assert!(!name.is_some_and(|n| n.contains("v4l2m2m")), "{name:?}");
+        }
+        if on("hevc", "vaapi").is_none() {
+            eprintln!("FFmpeg without VA-API: skipped");
+            return;
+        }
+        assert_eq!(on("hevc", "vaapi"), Some("hevc"));
+        assert_eq!(on("av1", "vaapi"), Some("av1"), "not libdav1d");
+    }
+
     /// Video the CPU must not decode (issue #126) isn't opened when no
     /// hardware decoder takes it; other codecs, and titles opened without
     /// hardware decoding, still decode in software.

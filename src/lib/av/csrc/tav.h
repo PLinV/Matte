@@ -143,6 +143,11 @@ struct tav_m2m {
  * this coded size and pixel format ("" if unknown), to a V4L2 M2M decoder. */
 int tav_m2m_takes(const struct tav_m2m *m2m, int n, const char *codec, int width, int height, const char *pix_fmt);
 
+/* The name of the decoder a video of `codec` (FFmpeg's name) opens with
+ * when the CPU must not decode it, on a device of type `device` ("vaapi",
+ * "drm"); NULL if none decodes it there. */
+const char *tav_decoder_on(const char *codec, const char *device);
+
 /* How a source is opened. `format`: the demuxer to use, when it can't be
  * told from the bytes ("hevc", "ac3", "srt"); NULL probes. `fps_*`: the
  * frame rate of raw video, which has no timestamps (0: the demuxer's).

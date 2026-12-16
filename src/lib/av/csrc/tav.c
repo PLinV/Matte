@@ -322,15 +322,40 @@ static int software_refused(const struct tav_open_opts *o, const char *codec) {
     return 0;
 }
 
-/* Whether `codec` may decode on a device of `type`: FFmpeg has a hardware
- * configuration for it with that device, or one that finds its own (ad
- * hoc). None: it decodes in software whatever the device. */
+/* Whether `codec` may decode on a device of `type` given to it
+ * (hw_device_ctx). Not: it decodes in software, or finds a device of its
+ * own (a V4L2 M2M decoder, only for the codecs listed: open_m2m). */
 static int may_decode_on(const AVCodec *codec, enum AVHWDeviceType type) {
     const AVCodecHWConfig *cfg;
     for (int i = 0; (cfg = avcodec_get_hw_config(codec, i)); i++)
-        if (cfg->device_type == type || cfg->device_type == AV_HWDEVICE_TYPE_NONE)
+        if ((cfg->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && cfg->device_type == type)
             return 1;
     return 0;
+}
+
+/* The decoder of `codec`'s video that may decode on a device of `type`:
+ * `codec` itself, else another FFmpeg has for it. AV1's default one is
+ * dav1d, software only; the one that uses the GPU is FFmpeg's own ("av1").
+ * NULL: none, only the CPU could. */
+static const AVCodec *decoder_on(const AVCodec *codec, enum AVHWDeviceType type) {
+    if (may_decode_on(codec, type))
+        return codec;
+    void *it = NULL;
+    const AVCodec *c;
+    while ((c = av_codec_iterate(&it)))
+        if (c->id == codec->id && av_codec_is_decoder(c) && may_decode_on(c, type))
+            return c;
+    return NULL;
+}
+
+const char *tav_decoder_on(const char *codec, const char *device) {
+    const AVCodecDescriptor *d = avcodec_descriptor_get_by_name(codec);
+    const AVCodec *c = d ? avcodec_find_decoder(d->id) : NULL;
+    enum AVHWDeviceType type = av_hwdevice_find_type_by_name(device);
+    if (!c || type == AV_HWDEVICE_TYPE_NONE)
+        return NULL;
+    c = decoder_on(c, type);
+    return c ? c->name : NULL;
 }
 
 /* The stateful V4L2 M2M decoder FFmpeg has for `id` ("h264_v4l2m2m"),
@@ -431,6 +456,15 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
     const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
     if (!codec)
         return AVERROR_DECODER_NOT_FOUND;
+    if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+        for (size_t b = 0; hwaccel && !t->be && b < sizeof backends / sizeof *backends; b++)
+            if (av_hwdevice_ctx_create(&t->hw, backends[b]->device, hw_device, NULL, 0) == 0)
+                t->be = backends[b];
+        /* The CPU must not decode it: a decoder that uses the device, or
+         * none, said at once. */
+        if (t->no_sw && (!t->be || !(codec = decoder_on(codec, t->be->device))))
+            return TAV_ENOSOFTWARE;
+    }
     AVCodecContext *c = avcodec_alloc_context3(codec);
     if (!c)
         return AVERROR(ENOMEM);
@@ -441,9 +475,6 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
     c->opaque = t;
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
         c->thread_count = 0; /* as many as there are cores */
-        for (size_t b = 0; hwaccel && !t->be && b < sizeof backends / sizeof *backends; b++)
-            if (av_hwdevice_ctx_create(&t->hw, backends[b]->device, hw_device, NULL, 0) == 0)
-                t->be = backends[b];
         if (t->be) {
             c->hw_device_ctx = av_buffer_ref(t->hw);
             c->get_format = get_hw_format;
@@ -452,11 +483,6 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
              * player's ring uses fewer) while the next ones decode. */
             c->extra_hw_frames = 2 + 8;
             t->hw_active = 1;
-        }
-        /* Only the CPU could decode it, and it must not: said at once. */
-        if (t->no_sw && (!t->be || !may_decode_on(codec, t->be->device))) {
-            r = TAV_ENOSOFTWARE;
-            goto fail;
         }
     }
     r = avcodec_open2(c, codec, NULL);

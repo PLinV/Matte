@@ -46,6 +46,10 @@ next title. A title opened with hardware decoding (`matte-av`'s
   stream (a profile it lacks) leaves it to FFmpeg's software decoder
   (`get_format`), which is stopped there, before it decodes more.
 
+Where FFmpeg's default decoder for the codec is software only, the one that
+uses the GPU opens it instead: AV1's default is dav1d, its GPU one FFmpeg's
+own (`av1`).
+
 A V4L2 M2M decoder (the Pi 3's H.264) is hardware whatever memory its
 frames are in. Music, cover art and what isn't opened with hardware
 decoding are never refused. The error carries words for the viewer
@@ -56,4 +60,6 @@ app that asked.
 
 **Not done.** Telling, before it plays, whether a title would be refused
 (the Files app could say so); a size limit (720p HEVC is fine on a Pi 3,
-4K isn't): the codec is all that is looked at.
+4K isn't): the codec is all that is looked at. AV1 on the GPU while the CPU
+may decode it: dav1d does then, as before, since FFmpeg's own AV1 decoder
+can't go on without the GPU.
