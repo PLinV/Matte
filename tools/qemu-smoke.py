@@ -12,7 +12,8 @@ Checks, in order:
      unanswered goes back by itself), Match content frame rate set to Off,
   3. Wi-Fi: the test access point (services.d/wifi-testbed.toml) is joined
      through the UI, the password typed on the keyboard and never logged,
-  4. Settings > System (the hardware clock followed; Time zone;
+  4. Settings > System (the hardware clock followed; Name: the hostname,
+     the access point's DHCP server and Bluetooth follow it; Time zone;
      Advanced > Time server)
      and Diagnostics, Quick settings,
   5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
@@ -41,7 +42,8 @@ Checks, in order:
   9. the notification history is cleared and the power-off button shuts
      the box down cleanly; settings, the audio device's setting and the
      Wi-Fi network are on the data partition, and the next boot starts at
-     50 Hz, rejoins the network and connects the VPN by itself.
+     50 Hz, rejoins the network with the box's name and connects the VPN by
+     itself.
 With --jellyfin "address user password [search]" (a server whose
 first film lasts 6 to 8 minutes, so that Jellyfin keeps a position 25 s in
 and hasn't marked it watched; 10.0.2.2 is the host), Jellyfin is first
@@ -522,10 +524,27 @@ try:
     qemu.stdin.flush()
     check(wait_for(f"sys={today} rtc={today}", 5, at), "the system's clock and the hardware's are right")
 
-    # Time zone (after Version, Kernel and Uptime) > Europe > Amsterdam, the
-    # first: the shell's clock and every process started from now on.
+    # Name (the first row, "Matte" to erase): the hostname follows, the
+    # links renew their leases at once to send it, and Bluetooth devices see
+    # it (decision 0064). The renewal is unicast to the server: the test
+    # access point, on this same network stack, can't hear it.
     at = mark()
-    q.key("down", "down", "down", "ret", *["down"] * 8, "ret")  # UTC, seven regions, [Europe]
+    q.key("ret", *["backspace"] * 5)
+    for c in "salon tv":
+        q.key({" ": "spc"}.get(c, c))
+    q.key("ret")
+    time.sleep(0.5)
+    q.shot("07n-name")
+    check(wait_for("hostname: salon-tv", 5, at), "the hostname follows the box's name")
+    check(wait_for("eth0: renewing the lease to send the new hostname", 5, at),
+          "the DHCP server is told at once")
+    check(wait_for("bt: adapter named salon tv", 5, at), "Bluetooth devices see the name")
+
+    # Time zone (after Name, Version, Kernel and Uptime) > Europe >
+    # Amsterdam, the first: the shell's clock and every process started from
+    # now on.
+    at = mark()
+    q.key("down", "down", "down", "down", "ret", *["down"] * 8, "ret")  # UTC, seven regions, [Europe]
     time.sleep(0.5)
     q.shot("07d-time-zone-europe")
     q.key("ret")
@@ -1080,6 +1099,7 @@ r = subprocess.run([os.path.join(HOST, "debugfs"), "-R", "cat /settings.toml", D
 check('match_frame_rate = "off"' in r.stdout, "setting persisted on the data partition")
 check("ui_refresh_hz = 50.0" in r.stdout, "kept refresh rate persisted, the unanswered one not")
 check('keyboard_layout = "french"' in r.stdout, "keyboard layout persisted on the data partition")
+check('device_name = "salon tv"' in r.stdout, "the box's name persisted on the data partition")
 check(re.search(r'\[audio_devices\."usb:[0-9a-f]{4}:[0-9a-f]{4}:[^"]*"\]\nname = "[^"]*"\ndisplay_name = "kitchen"\nsurround = "stereo"', r.stdout) is not None,
       "the USB audio device's own setting and name persisted (Stereo, kitchen)")
 check(re.search(r'\[audio_devices\."bt:[^"]*"\]\nname = "[^"]*"\ndisplay_name = "caféÉ@"', r.stdout) is not None,
@@ -1096,6 +1116,8 @@ qemu = subprocess.Popen(RUN, stdout=open(SERIAL, "a"), stderr=subprocess.STDOUT)
 try:
     check(wait_for("display: Virtual-1 1080p 50 Hz", 30), "next boot starts at 50 Hz")
     check(wait_for("wlan0: 192.168.77.10", 40), "next boot rejoins the saved Wi-Fi network by itself")
+    check(wait_re(r"testbed: DHCP discover from .*, hostname salon-tv", 5),
+          "with the box's name from its first DHCP message")
     check(wait_re(r"vpn: [0-9a-f]{8} connected", 40), "next boot connects the VPN by itself")
     check("setup: starting" not in serial_text(), "next boot goes to Home, setup done")
 finally:

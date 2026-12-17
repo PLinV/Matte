@@ -136,6 +136,36 @@ fn the_time_server_is_in_systems_advanced_page() {
 }
 
 #[test]
+fn the_box_is_named_in_system() {
+    // System's first row asks for the name; the keyboard answers.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
+    std::fs::create_dir_all(&dir).unwrap();
+    let typed = |file: &str, id: u32, text: &str| {
+        let path = dir.join(file);
+        std::fs::write(
+            &path,
+            format!(r#"{{"type":"text-entered","id":{id},"text":"{text}"}}"#),
+        )
+        .unwrap();
+        path.display().to_string()
+    };
+    let system = "net-demo left down down down down down right";
+    let named = typed("name.json", 1, "  Télé du salon ");
+    render("name", &format!("{system} ok event:{named}"));
+    let saved = std::fs::read_to_string(dir.join("data-name/settings.toml")).unwrap();
+    assert!(saved.contains("device_name = \"Télé du salon\""), "{saved}");
+
+    // The default name typed again is no name of the viewer's.
+    let default = typed("name-default.json", 2, "Matte");
+    render(
+        "name-default",
+        &format!("{system} ok event:{named} ok event:{default}"),
+    );
+    let saved = std::fs::read_to_string(dir.join("data-name-default/settings.toml")).unwrap();
+    assert!(!saved.contains("device_name"), "{saved}");
+}
+
+#[test]
 fn a_time_zone_is_chosen_by_region_and_city() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
     std::fs::create_dir_all(dir.join("zoneinfo")).unwrap();
@@ -149,9 +179,9 @@ fn a_time_zone_is_chosen_by_region_and_city() {
         "JP\tJapan\nDE\tGermany\nFR\tFrance\nGB\tBritain (UK)\n",
     )
     .unwrap();
-    // System > Time zone (after Version, Kernel, Uptime) > Europe (after
-    // UTC, Asia) > Paris (after Berlin, London): System again.
-    let system = "net-demo left down down down down down right down down down";
+    // System > Time zone (after Name, Version, Kernel, Uptime) > Europe
+    // (after UTC, Asia) > Paris (after Berlin, London): System again.
+    let system = "net-demo left down down down down down right down down down down";
     render("zone", &format!("{system} ok down down ok down down ok"));
     let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
     assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");

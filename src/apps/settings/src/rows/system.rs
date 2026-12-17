@@ -10,11 +10,21 @@ impl Settings {
             None => (env!("CARGO_PKG_VERSION").to_string(), String::new()),
         };
         let r = rows.push(
+            RowId::DeviceName,
+            "Name",
+            self.store.get().device_name().to_string(),
+        );
+        r.header = "ABOUT".into();
+        r.description = format!(
+            "On the network: {}. Bluetooth devices show the name.",
+            self.store.get().hostname()
+        )
+        .into();
+        let r = rows.push(
             RowId::System(SystemPage::Updates),
             "Version",
             format!("Matte {version}"),
         );
-        r.header = "ABOUT".into();
         r.description = summary.into();
         rows.info("Kernel", self.kernel.as_str());
         let up = std::fs::read_to_string("/proc/uptime")

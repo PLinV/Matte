@@ -158,6 +158,8 @@ enum TextFor {
     AudioName { id: String, reported: String },
     /// A field of the VPN being typed.
     Vpn(vpn::Field),
+    /// The box's name (empty: the default one).
+    DeviceName,
     /// The time server (empty: Auto).
     TimeServer,
     /// A link's DNS servers (empty: Automatic).
@@ -743,6 +745,15 @@ impl Settings {
                 self.flash(format!("Connecting to {ssid}…"), 1);
             }
             TextFor::Vpn(f) => self.vpn_typed(f, text),
+            TextFor::DeviceName => {
+                let name = match matte_settings::parse_device_name(&text) {
+                    Ok(n) => n,
+                    Err(e) => return self.flash(e, 2),
+                };
+                if let Err(e) = self.store.update(move |s| s.device_name = name.clone()) {
+                    self.save_failed(e);
+                }
+            }
             TextFor::TimeServer => {
                 let server = text.trim().to_string();
                 if !server.is_empty() && matte_settings::parse_time_server(&server).is_none() {

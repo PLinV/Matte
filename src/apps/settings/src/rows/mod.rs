@@ -116,6 +116,8 @@ pub(super) enum RowId {
     System(SystemPage),
     /// A time zone (`None`: UTC): uses it.
     Zone(Option<String>),
+    /// On it: the box's name to type.
+    DeviceName,
     /// On it: the time server to type.
     TimeServer,
     /// Under a link (its interface name): its DNS servers to type.
@@ -652,6 +654,19 @@ impl Settings {
                     self.nav.settings_row = 0;
                 }
                 self.store.update(move |s| s.time_zone = zone.clone())
+            }
+            RowId::DeviceName => {
+                let request = TextRequest {
+                    title: "Name".into(),
+                    subtitle: "What the router, Bluetooth devices and Tailscale show".into(),
+                    initial: self.store.get().device_name().to_string(),
+                    max_len: matte_settings::DEVICE_NAME_MAX as u32,
+                    done_label: "Save".into(),
+                    empty_hint: format!("Empty: {}", matte_settings::DEFAULT_DEVICE_NAME),
+                    ..Default::default()
+                };
+                self.ask_text(request, TextFor::DeviceName);
+                Ok(())
             }
             RowId::TimeServer => {
                 let request = TextRequest {
