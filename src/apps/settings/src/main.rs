@@ -23,6 +23,7 @@ mod rows;
 mod services;
 mod setup;
 mod storage;
+mod storage_page;
 mod tailscale;
 mod vpn;
 
@@ -226,13 +227,17 @@ pub struct Settings {
     /// keys come from a desktop window or a script instead.
     input_devices: Option<Vec<matte_input::InputDevice>>,
     batteries: Vec<Battery>,
-    /// Storage: the drives last read from sysfs (the cards shown), whether
-    /// a read is running (off the UI thread: a slow drive can't stall the
-    /// UI), and whether another is wanted after it.
+    /// Storage: the drives last read from sysfs, whether a read is
+    /// running (off the UI thread: a slow drive can't stall the UI), and
+    /// whether another is wanted after it.
     storage: storage::Inventory,
-    storage_cards: usize,
     storage_scanning: bool,
     storage_again: bool,
+    /// What each app takes (Storage), `None` until first measured, and
+    /// whether a measure is running and another wanted after it.
+    storage_sizes: Option<std::collections::HashMap<String, u64>>,
+    storage_measuring: bool,
+    storage_measure_again: bool,
     /// The hardware video decoders (Diagnostics); `None` until looked for.
     decoders: Option<Vec<decoders::Device>>,
     /// Every app, from the shell.
@@ -404,9 +409,11 @@ fn main() {
         batteries: vec![],
         decoders: None,
         storage: storage::Inventory::default(),
-        storage_cards: 0,
         storage_scanning: false,
         storage_again: false,
+        storage_sizes: None,
+        storage_measuring: false,
+        storage_measure_again: false,
         apps: Vec::new(),
         app_page: None,
         app_usage: None,
@@ -514,7 +521,12 @@ impl Settings {
                             .collect()
                     })
                 }
-                SystemEvent::Apps { apps } => s.apps = apps,
+                SystemEvent::Apps { apps } => {
+                    s.apps = apps;
+                    if s.nav.settings_cat == CAT_STORAGE && s.storage_sizes_complete().is_none() {
+                        s.measure_storage_apps();
+                    }
+                }
                 // The shell said how it went (a toast).
                 SystemEvent::ModeResult { .. } | SystemEvent::LiveTv { .. } => {}
             }),
@@ -539,11 +551,7 @@ impl Settings {
 
     fn counts(&self) -> Counts {
         Counts {
-            setting_rows: if self.nav.settings_cat == CAT_STORAGE && self.setup.is_none() {
-                self.storage_cards
-            } else {
-                self.page_rows().2.len()
-            },
+            setting_rows: self.page_rows().2.len(),
             choice_enabled: match self.choice.clone() {
                 Some(k) if self.nav.screen == Screen::Choice => self
                     .choice_page(k)
@@ -585,6 +593,11 @@ impl Settings {
                     self.bt_page = None;
                     if self.app_page.take().is_some() {
                         self.app_usage = None;
+                        // Cleared or uninstalled from Storage: its list is
+                        // measured again.
+                        if self.nav.settings_cat == CAT_STORAGE {
+                            self.measure_storage_apps();
+                        }
                         continue;
                     }
                     match self.audio_page.take() {
@@ -835,8 +848,10 @@ impl Settings {
         }
     }
 
-    /// Read the drives again, off the UI thread; their cards follow.
+    /// Read the drives and measure the apps again, off the UI thread;
+    /// the page follows.
     fn refresh_storage(&mut self) {
+        self.measure_storage_apps();
         if self.storage_scanning {
             self.storage_again = true;
             return;
@@ -860,12 +875,15 @@ impl Settings {
         }
     }
 
-    /// The cards from the drives last read, named after the volumes now.
+    /// The summary from the drives last read and the apps measured, and
+    /// the rows below it.
     fn show_storage(&mut self) {
-        let cards = storage::overviews(&self.storage, self.volumes());
-        self.storage_cards = cards.len();
+        let apps = self
+            .storage_sizes_complete()
+            .map(|sizes| sizes.values().fold(0u64, |total, size| total.saturating_add(*size)));
+        let summary = storage::internal_summary(&self.storage, self.volumes(), apps);
         if let Some(ui) = self.ui.upgrade() {
-            ui.set_storage_disks(Rc::new(VecModel::from(cards)).into());
+            ui.set_storage_summary(storage::summary_data(&summary));
         }
         let c = self.counts();
         self.nav.clamp(&c);
@@ -882,7 +900,9 @@ impl Settings {
         ui.set_screen(if n.screen == Screen::Choice { 1 } else { 0 });
         ui.set_setup(self.setup.is_some());
         ui.set_settings_category(n.settings_cat as i32);
-        ui.set_show_storage(n.settings_cat == CAT_STORAGE);
+        ui.set_show_storage(
+            n.settings_cat == CAT_STORAGE && self.setup.is_none() && self.app_sub_page().is_none(),
+        );
         ui.set_settings_in_detail(n.settings_in_detail);
         ui.set_settings_row(n.settings_row as i32);
         let (title, mut rows, ids) = self.page_rows();

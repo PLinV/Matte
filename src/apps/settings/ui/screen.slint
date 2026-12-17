@@ -83,34 +83,31 @@ export struct StorageOverviewData {
     segments: [StorageSegment],
 }
 
-component StorageOverview inherits Rectangle {
+// Storage's card: "X free of Y", the bar, and one legend line.
+component StorageSummary inherits Rectangle {
     in property <StorageOverviewData> disk;
-    in property <bool> focused;
 
     // One accent, the rest steps between the grounds (docs/brand.md):
-    // what the viewer put there in the accent, the system and the rest in
-    // greys, what's free left as the bar's own track.
+    // the apps in the accent, the system in grey, what's free left as
+    // the bar's own track.
     pure function segment-color(category: int) -> color {
         return category == 0 ? Theme.text-2
             : category == 1 ? Theme.accent
-            : category == 2 ? Theme.disabled
-            : category == 4 ? Theme.text-3
             : Theme.surface-3;
     }
 
     background: Theme.surface-2;
     border-radius: Theme.radius-tile;
     height: content.preferred-height;
-    border-width: root.focused ? 2px : 0px;
-    border-color: Theme.focus;
 
     content := VerticalLayout {
         padding: 36px;
-        spacing: 22px;
+        spacing: 24px;
         Text {
             text: root.disk.title;
             overflow: elide;
-            font-size: 30px;
+            font-family: Theme.display-font;
+            font-size: 40px;
             font-weight: 600;
             color: Theme.text;
         }
@@ -126,27 +123,30 @@ component StorageOverview inherits Rectangle {
                 background: root.segment-color(segment.category);
             }
         }
-        for segment in root.disk.segments: HorizontalLayout {
-            spacing: 14px;
-            Rectangle {
-                width: 14px;
-                height: 14px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 7px;
-                background: root.segment-color(segment.category);
-                border-width: segment.category == 3 ? 2px : 0px;
-                border-color: Theme.text-3;
-            }
-            Text {
-                horizontal-stretch: 1;
-                text: segment.label;
-                font-size: 24px;
-                color: Theme.text;
-            }
-            Text {
-                text: segment.amount;
-                font-size: 24px;
-                color: Theme.text-2;
+        if root.disk.segments.length > 0: HorizontalLayout {
+            alignment: start;
+            spacing: 48px;
+            for segment in root.disk.segments: HorizontalLayout {
+                spacing: 14px;
+                Rectangle {
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: root.segment-color(segment.category);
+                    border-width: segment.category == 3 ? 2px : 0px;
+                    border-color: Theme.text-3;
+                }
+                Text {
+                    text: segment.label;
+                    font-size: 24px;
+                    color: Theme.text;
+                }
+                Text {
+                    text: segment.amount;
+                    font-size: 24px;
+                    color: Theme.text-2;
+                }
             }
         }
         if root.disk.segments.length == 0: Text {
@@ -161,7 +161,7 @@ export component SettingsScreen {
     in property <[NavEntry]> categories;
     in property <int> category;
     in property <bool> show-storage;
-    in property <[StorageOverviewData]> storage-disks;
+    in property <StorageOverviewData> storage-summary;
     in property <bool> in-detail;
     in property <int> row-index;
     in property <bool> active;
@@ -263,28 +263,7 @@ export component SettingsScreen {
                 font-size: 40px;
                 font-weight: 600;
             }
-            if root.show-storage: storage := Rectangle {
-                y: 80px;
-                height: parent.height - self.y;
-                clip: true;
-                property <length> focus-bottom: 0px;
-                VerticalLayout {
-                    y: 16px - (root.in-detail ? max(0px, storage.focus-bottom + 32px - storage.height) : 0px);
-                    height: self.preferred-height;
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    spacing: 20px;
-                    for disk[i] in root.storage-disks: StorageOverview {
-                        disk: disk;
-                        focused: root.active && root.in-detail && root.row-index == i;
-                        init => { if (self.focused) { storage.focus-bottom = self.y + self.height; } }
-                        changed focused => { if (self.focused) { storage.focus-bottom = self.y + self.height; } }
-                        changed y => { if (self.focused) { storage.focus-bottom = self.y + self.height; } }
-                        changed height => { if (self.focused) { storage.focus-bottom = self.y + self.height; } }
-                    }
-                }
-            }
-            if !root.show-storage: list := Rectangle {
+            list := Rectangle {
                 y: 80px;
                 height: parent.height - 80px;
                 clip: true;
@@ -299,6 +278,9 @@ export component SettingsScreen {
                     padding-bottom: 64px;
                     spacing: 8px;
                     animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+                    if root.show-storage: StorageSummary {
+                        disk: root.storage-summary;
+                    }
                     for r[i] in root.rows: item := VerticalLayout {
                         property <bool> f: root.active && root.in-detail && root.row-index == i;
                         init => { if (self.f) { root.focus-bottom = self.y + self.height; } }

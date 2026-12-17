@@ -21,7 +21,7 @@ export component SettingsWindow inherits Window {
     in property <[NavEntry]> categories;
     in property <int> settings-category: 1;
     in property <bool> show-storage;
-    in property <[StorageOverviewData]> storage-disks;
+    in property <StorageOverviewData> storage-summary;
     in property <bool> settings-in-detail;
     in property <int> settings-row;
     in property <string> detail-title;
@@ -80,7 +80,7 @@ export component SettingsWindow inherits Window {
             categories: root.categories;
             category: root.settings-category;
             show-storage: root.show-storage;
-            storage-disks: root.storage-disks;
+            storage-summary: root.storage-summary;
             in-detail: root.settings-in-detail;
             row-index: root.settings-row;
             detail-title: root.detail-title;

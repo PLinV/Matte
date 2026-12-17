@@ -18,15 +18,20 @@ place. In order, most used first:
    Power off), then Advanced, a page for what hardly anyone changes (Time
    server, decision 0035). Power button: Sleep (default), Power off or Show
    menu.
-7. **Storage**: the drives, read-only. One card for the internal
-   storage, its bar split into System (`/`, `/boot`), Apps & data
-   (`/data`), Other, Available and the capacity of unmounted partitions
-   (whose usage cannot be measured); one card per external drive (named
-   after its volume label, else its model), Used and Available. Read from
-   sysfs, the mount table and `statvfs`, off the UI thread, each time the
-   page opens or a drive comes or goes. Optical drives, empty slots and an
-   eMMC's boot areas aren't shown. Nothing can be changed here: mounting
-   and ejecting stay with Files.
+7. **Storage**: how much is free, then what takes the space. A card
+   says "X free of Y" for the internal storage (Y: its partitions'
+   sizes; X: what's free outside the read-only system's `/`, `/boot`),
+   its bar split into System, Apps and Free; until every app is
+   measured, System and Apps are one Used. Below it, the apps, largest
+   first (program, data and cache, as on their page; by name while
+   they're measured, so nothing moves under the focus), each opening
+   its page (Clear, Uninstall), Back returning here and measuring them
+   again; then one line per USB drive (volume label, else model): "X
+   free of Y", or its size when nothing on it is mounted. Read from
+   sysfs, the mount table and `statvfs`, off the UI thread, each time
+   the page opens or a drive comes or goes. Optical drives, empty slots
+   and an eMMC's boot areas aren't shown. Mounting and ejecting stay
+   with Files.
 8. **Diagnostics**: what the TV, the hardware video decoders (VA-API, V4L2),
    audio devices and Bluetooth report,
    then init's services, each restartable.

@@ -862,7 +862,7 @@ impl Settings {
                 Some(SystemPage::Name) => "Name".into(),
                 _ => "Advanced".into(),
             },
-            _ if cat == CAT_APPS && self.app_sub_page().is_some() => self
+            _ if matches!(cat, CAT_APPS | CAT_STORAGE) && self.app_sub_page().is_some() => self
                 .app_sub_page()
                 .and_then(|id| {
                     self.apps
@@ -973,6 +973,10 @@ impl Settings {
             CAT_APPS => match self.app_sub_page() {
                 Some(id) => self.app_page_rows(&id),
                 None => self.app_rows(&ui),
+            },
+            CAT_STORAGE => match self.app_sub_page() {
+                Some(id) => self.app_page_rows(&id),
+                None => self.storage_rows(&ui),
             },
             _ => (vec![], vec![]),
         };

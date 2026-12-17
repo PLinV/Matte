@@ -54,7 +54,7 @@ fn settings_focused_row_is_white() {
 }
 
 #[test]
-fn storage_shows_the_system_on_the_internal_storage_bar() {
+fn storage_shows_what_is_used_on_the_summary_bar() {
     // One internal disk (vda), its partition mounted at / (any machine's
     // root answers statvfs), standing in for the system's sysfs.
     use std::os::unix::fs::symlink;
@@ -80,7 +80,7 @@ fn storage_shows_the_system_on_the_internal_storage_bar() {
     )
     .unwrap();
 
-    // The drives are read off the UI thread: their cards come with a
+    // The drives are read off the UI thread: the summary comes with a
     // frame after the page's first.
     let first = root.join("first.png");
     let p = render_with(
@@ -88,9 +88,10 @@ fn storage_shows_the_system_on_the_internal_storage_bar() {
         &format!("open:settings:storage shot:{} wait:500", first.display()),
         &[("MATTE_STORAGE_ROOT", &root)],
     );
-    // The card, and the start of its bar in System's grey (Theme.text-2).
+    // The summary card, and the start of its bar in Used's grey
+    // (Theme.text-2): only the read-only system is mounted, nothing free.
     assert_eq!(pixel(&p, 1200, 220), [0x21, 0x1F, 0x1D]);
-    assert_eq!(pixel(&p, 762, 291), [0xB4, 0xAD, 0xA3]);
+    assert_eq!(pixel(&p, 762, 308), [0xB4, 0xAD, 0xA3]);
 }
 
 #[test]

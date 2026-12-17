@@ -308,88 +308,147 @@ pub fn format_size(bytes: u64) -> String {
     format!("{size:.1} {}", UNITS[unit])
 }
 
-pub(super) fn overviews(inventory: &Inventory, volumes: &[Volume]) -> Vec<StorageOverviewData> {
-    let mut internal = Vec::new();
-    let mut external = Vec::new();
-    for disk in &inventory.disks {
-        let volume_name = disk
-            .partitions
-            .iter()
-            .find_map(|partition| volumes.iter().find(|volume| volume.id == partition.name));
-        if disk.removable || volume_name.is_some() {
-            let title = volume_name
-                .and_then(|volume| volume.label.clone())
-                .or_else(|| (!disk.model.is_empty()).then(|| disk.model.clone()))
-                .unwrap_or_else(|| format!("External drive {}", external.len() + 1));
-            external.push(overview(title, disk.partitions.iter(), true));
-        } else {
-            internal.extend(&disk.partitions);
-        }
-    }
-    let mut result = vec![overview(
-        "Internal storage".into(),
-        internal.into_iter(),
-        false,
-    )];
-    result.extend(external);
-    result
+/// What the Storage page's card says about the internal storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Summary {
+    /// The internal partitions' sizes added up.
+    pub total: u64,
+    /// What can still be written: the system's own partitions are left
+    /// out (read-only, their free space is nobody's).
+    pub free: u64,
+    /// What the apps take, once every one is measured.
+    pub apps: Option<u64>,
 }
 
-fn overview<'a>(
-    title: String,
-    partitions: impl Iterator<Item = &'a Partition>,
-    external: bool,
-) -> StorageOverviewData {
-    let mut bytes = [0u64; 5];
-    for partition in partitions {
-        let Some((used, available)) = partition.used_bytes.zip(partition.free_bytes) else {
-            // Keep the partition's capacity visible without implying that
-            // its used/free split is known (for example, the inactive A/B slot).
-            bytes[4] = bytes[4].saturating_add(partition.total_bytes);
-            continue;
-        };
-        let category = match (external, partition.mountpoint.as_deref()) {
-            (false, Some("/" | "/boot" | "/boot/efi")) => 0,
-            (false, Some("/data")) => 1,
-            _ => 2,
-        };
-        bytes[category] = bytes[category].saturating_add(used);
-        bytes[3] = bytes[3].saturating_add(available);
-    }
+/// A drive the viewer plugged in: removable, or holding one of devd's
+/// volumes.
+fn is_external(disk: &Disk, volumes: &[Volume]) -> bool {
+    disk.removable
+        || disk
+            .partitions
+            .iter()
+            .any(|partition| volumes.iter().any(|volume| volume.id == partition.name))
+}
 
-    let total = bytes
+/// The internal storage, `apps` taking what the apps measured.
+pub fn internal_summary(inventory: &Inventory, volumes: &[Volume], apps: Option<u64>) -> Summary {
+    let mut summary = Summary {
+        apps,
+        ..Summary::default()
+    };
+    let partitions = inventory
+        .disks
         .iter()
-        .fold(0u64, |total, size| total.saturating_add(*size));
-    let mut offset = 0.0;
-    let used_label = if external { "Used" } else { "Other" };
-    let segments = [
-        "System",
-        "Apps & data",
-        used_label,
-        "Available",
-        "Not mounted",
-    ]
-    .into_iter()
-    .zip(bytes)
-    .enumerate()
-    .filter(|&(_, (_, size))| size > 0)
-    .map(|(category, (label, size))| {
-        let fraction = (size as f64 / total as f64) as f32;
-        let segment = StorageSegment {
-            label: label.into(),
-            amount: format_size(size).into(),
-            category: category as i32,
-            offset,
-            fraction,
+        .filter(|disk| !is_external(disk, volumes))
+        .flat_map(|disk| &disk.partitions);
+    for partition in partitions {
+        summary.total = summary.total.saturating_add(partition.total_bytes);
+        // An unmounted partition (the inactive A/B slot) counts as used.
+        if !matches!(
+            partition.mountpoint.as_deref(),
+            Some("/" | "/boot" | "/boot/efi")
+        ) {
+            summary.free = summary
+                .free
+                .saturating_add(partition.free_bytes.unwrap_or(0));
+        }
+    }
+    summary.free = summary.free.min(summary.total);
+    summary
+}
+
+/// The card: "X free of Y", its bar and legend. Until the apps are
+/// measured, what's taken is one Used segment.
+pub(super) fn summary_data(summary: &Summary) -> StorageOverviewData {
+    if summary.total == 0 {
+        return StorageOverviewData {
+            title: "Internal storage".into(),
+            segments: Rc::new(VecModel::<StorageSegment>::default()).into(),
         };
-        offset += fraction;
-        segment
-    })
-    .collect::<Vec<_>>();
+    }
+    let used = summary.total - summary.free;
+    let parts: Vec<(&str, i32, u64)> = match summary.apps.map(|apps| apps.min(used)) {
+        Some(apps) => vec![
+            ("System", 0, used - apps),
+            ("Apps", 1, apps),
+            ("Free", 3, summary.free),
+        ],
+        None => vec![("Used", 0, used), ("Free", 3, summary.free)],
+    };
+    let mut offset = 0.0;
+    let segments = parts
+        .into_iter()
+        .map(|(label, category, size)| {
+            let fraction = (size as f64 / summary.total as f64) as f32;
+            let segment = StorageSegment {
+                label: label.into(),
+                amount: format_size(size).into(),
+                category,
+                offset,
+                fraction,
+            };
+            offset += fraction;
+            segment
+        })
+        .collect::<Vec<_>>();
     StorageOverviewData {
-        title: title.into(),
+        title: format!(
+            "{} free of {}",
+            format_size(summary.free),
+            format_size(summary.total)
+        )
+        .into(),
         segments: Rc::new(VecModel::from(segments)).into(),
     }
+}
+
+/// The drives plugged in: a name (volume label, else model) and how full
+/// it is ("X free of Y"), or its size when nothing on it is readable.
+pub fn external_drives(inventory: &Inventory, volumes: &[Volume]) -> Vec<(String, String)> {
+    let mut drives = Vec::new();
+    for disk in inventory
+        .disks
+        .iter()
+        .filter(|disk| is_external(disk, volumes))
+    {
+        let name = disk
+            .partitions
+            .iter()
+            .find_map(|partition| volumes.iter().find(|volume| volume.id == partition.name))
+            .and_then(|volume| volume.label.clone())
+            .or_else(|| (!disk.model.is_empty()).then(|| disk.model.clone()))
+            .unwrap_or_else(|| format!("USB drive {}", drives.len() + 1));
+        let size = disk.partitions.iter().fold(0u64, |size, partition| {
+            size.saturating_add(partition.total_bytes)
+        });
+        let free = disk
+            .partitions
+            .iter()
+            .filter_map(|partition| partition.free_bytes)
+            .reduce(u64::saturating_add);
+        let value = match free {
+            Some(free) => format!("{} free of {}", format_size(free), format_size(size)),
+            None => format_size(size),
+        };
+        drives.push((name, value));
+    }
+    drives
+}
+
+/// The apps the Storage page lists: by name while any is unmeasured
+/// (`sizes` None), so nothing moves under the focus; then largest first.
+/// Apps that didn't load take no space of their own: left out.
+pub fn app_order<'a>(
+    apps: &'a [matte_app::AppInfo],
+    sizes: Option<&HashMap<String, u64>>,
+) -> Vec<&'a matte_app::AppInfo> {
+    let mut list: Vec<_> = apps.iter().filter(|app| app.error.is_none()).collect();
+    list.sort_by_cached_key(|app| app.name.to_lowercase());
+    if let Some(sizes) = sizes {
+        // Stable: equal sizes stay by name.
+        list.sort_by_key(|app| std::cmp::Reverse(sizes.get(&app.id).copied().unwrap_or(0)));
+    }
+    list
 }
 
 #[cfg(test)]
@@ -423,41 +482,156 @@ mod tests {
         );
     }
 
-    #[test]
-    fn usage_groups_internal_space_into_one_bar() {
-        let partition = Partition {
-            name: "vda1".into(),
-            mountpoint: Some("/".into()),
-            total_bytes: 100,
-            used_bytes: Some(40),
-            free_bytes: Some(60),
-        };
-        let disk = Disk {
+    fn part(name: &str, mountpoint: Option<&str>, total: u64, free: Option<u64>) -> Partition {
+        Partition {
+            name: name.into(),
+            mountpoint: mountpoint.map(Into::into),
+            total_bytes: total,
+            used_bytes: free.map(|free| total - free),
+            free_bytes: free,
+        }
+    }
+
+    fn internal(partitions: Vec<Partition>) -> Disk {
+        Disk {
             name: "vda".into(),
             model: "Example".into(),
             removable: false,
-            partitions: vec![
-                partition.clone(),
-                Partition {
-                    mountpoint: Some("/data".into()),
-                    used_bytes: Some(10),
-                    free_bytes: Some(90),
-                    ..partition
-                },
-            ],
-        };
-
-        let cards = overviews(&Inventory { disks: vec![disk] }, &[]);
-        let segments: Vec<_> = cards[0].segments.iter().collect();
-        assert_eq!(segments.len(), 3);
-        assert_eq!(segments[0].label.as_str(), "System");
-        assert_eq!(segments[0].fraction, 0.2);
-        assert_eq!(segments[1].amount.as_str(), "10 B");
-        assert_eq!(segments[2].label.as_str(), "Available");
-        assert_eq!(segments[2].amount.as_str(), "150 B");
-        assert_eq!(segments[2].offset, 0.25);
+            partitions,
+        }
     }
 
+    fn app(id: &str, name: &str) -> matte_app::AppInfo {
+        matte_app::AppInfo {
+            id: id.into(),
+            name: name.into(),
+            version: "1.0".into(),
+            source: matte_app::AppSource::Installed,
+            dir: String::new(),
+            icon: None,
+            handles: vec![],
+            default_for: vec![],
+            running: false,
+            channels: 0,
+            live_tv: false,
+            live_channels: 0,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn summary_counts_free_space_outside_the_system() {
+        let inventory = Inventory {
+            disks: vec![internal(vec![
+                part("vda1", Some("/"), 100, Some(60)),
+                part("vda2", Some("/data"), 800, Some(500)),
+                part("vda3", None, 100, None),
+            ])],
+        };
+        let summary = internal_summary(&inventory, &[], None);
+        assert_eq!(
+            summary,
+            Summary {
+                total: 1000,
+                free: 500,
+                apps: None
+            }
+        );
+        let card = summary_data(&summary);
+        assert_eq!(card.title.as_str(), "500 B free of 1.0 KB");
+        let segments: Vec<_> = card.segments.iter().collect();
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].label.as_str(), "Used");
+        assert_eq!(segments[0].amount.as_str(), "500 B");
+        assert_eq!(segments[1].label.as_str(), "Free");
+        assert_eq!(segments[1].offset, 0.5);
+    }
+
+    #[test]
+    fn summary_splits_used_into_system_and_apps() {
+        let summary = Summary {
+            total: 1000,
+            free: 400,
+            apps: Some(150),
+        };
+        let segments: Vec<_> = summary_data(&summary).segments.iter().collect();
+        let labels: Vec<_> = segments.iter().map(|s| s.label.to_string()).collect();
+        assert_eq!(labels, ["System", "Apps", "Free"]);
+        assert_eq!(segments[0].amount.as_str(), "450 B");
+        assert_eq!(segments[1].category, 1);
+        assert_eq!(segments[1].fraction, 0.15);
+        // Apps can't take more than what's used.
+        let full = Summary {
+            apps: Some(5000),
+            ..summary
+        };
+        let segments: Vec<_> = summary_data(&full).segments.iter().collect();
+        assert_eq!(segments[0].amount.as_str(), "0 B");
+        assert_eq!(segments[1].amount.as_str(), "600 B");
+    }
+
+    #[test]
+    fn external_drive_shows_free_of_size() {
+        let usb = Disk {
+            name: "sdb".into(),
+            model: "SanDisk Extreme".into(),
+            removable: true,
+            partitions: vec![part(
+                "sdb1",
+                Some("/run/media/usb"),
+                2_000_000_000,
+                Some(1_500_000_000),
+            )],
+        };
+        let empty = Disk {
+            name: "sdc".into(),
+            model: String::new(),
+            removable: true,
+            partitions: vec![part("sdc1", None, 8_000_000_000, None)],
+        };
+        let inventory = Inventory {
+            disks: vec![internal(vec![]), usb, empty],
+        };
+        assert_eq!(
+            external_drives(&inventory, &[]),
+            [
+                (
+                    "SanDisk Extreme".to_string(),
+                    "1.5 GB free of 2.0 GB".to_string()
+                ),
+                ("USB drive 2".to_string(), "8.0 GB".to_string()),
+            ]
+        );
+        // The USB drives aren't internal storage.
+        assert_eq!(internal_summary(&inventory, &[], None).total, 0);
+    }
+
+    #[test]
+    fn apps_stay_alphabetical_until_all_are_measured() {
+        let mut broken = app("c", "Broken");
+        broken.error = Some("bad manifest".into());
+        let apps = [app("z", "zebra"), app("a", "Alpha"), broken];
+        let names: Vec<_> = app_order(&apps, None)
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(names, ["Alpha", "zebra"]);
+    }
+
+    #[test]
+    fn apps_sort_largest_first() {
+        let apps = [app("a", "Alpha"), app("b", "Beta"), app("c", "Gamma")];
+        let sizes = HashMap::from([
+            ("a".to_string(), 10),
+            ("b".to_string(), 30),
+            ("c".to_string(), 10),
+        ]);
+        let names: Vec<_> = app_order(&apps, Some(&sizes))
+            .iter()
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(names, ["Beta", "Alpha", "Gamma"]);
+    }
     #[test]
     fn scan_groups_a_mounted_partition_under_its_parent_disk() {
         use std::os::unix::fs::symlink;

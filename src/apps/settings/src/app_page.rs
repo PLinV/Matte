@@ -149,7 +149,10 @@ impl Settings {
     pub(super) fn app_sub_page(&self) -> Option<String> {
         self.app_page
             .clone()
-            .filter(|_| self.nav.sub_depth() > 0 && self.nav.settings_cat == CAT_APPS)
+            // Opened from Apps or from Storage's list.
+            .filter(|_| {
+                self.nav.sub_depth() > 0 && matches!(self.nav.settings_cat, CAT_APPS | CAT_STORAGE)
+            })
     }
 
     fn app_info(&self, id: &str) -> Option<&AppInfo> {
