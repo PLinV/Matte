@@ -65,6 +65,8 @@ pub(super) struct Link<'a> {
     pub(super) last_down: Option<Instant>,
     /// When to act next (start DHCP, renew, rebind, give up the lease).
     pub(super) next: Instant,
+    /// Renew the lease at once, though it isn't due: the hostname changed.
+    pub(super) announce: bool,
 }
 
 /// What a link event asks of the thread.
@@ -191,6 +193,15 @@ impl Link<'_> {
                 }
                 After::Restart
             }
+            links::Event::Renamed => {
+                // Without a lease yet, renewed as soon as there is one: an
+                // exchange under way may have sent the old hostname.
+                self.announce = true;
+                if self.lease.is_some() {
+                    self.next = Instant::now();
+                }
+                After::Continue
+            }
             links::Event::Flags(f) => {
                 // Ethernet is ours to bring up; Wi-Fi's iwd's (it powers
                 // the radio off by taking the interface down).
@@ -238,13 +249,19 @@ impl Link<'_> {
     fn act(&mut self, rx: &Receiver<links::Event>) -> After {
         let Some((lease, got)) = self.lease.clone() else {
             self.set(LinkState::Configuring);
+            self.announce = false;
             let r = acquire(&self.name, self.mac);
             let after = self.drain(rx);
             if !matches!(after, After::Continue) {
                 return after;
             }
             match r {
-                Ok(l) => self.apply(l),
+                Ok(l) => {
+                    self.apply(l);
+                    if self.announce {
+                        self.next = Instant::now();
+                    }
+                }
                 Err(e) => {
                     log::warn!("{}: {e}", self.name);
                     self.set(LinkState::Failed);
@@ -253,7 +270,14 @@ impl Link<'_> {
             }
             return After::Continue;
         };
-        let phase = lease.phase(got.elapsed());
+        let due = lease.phase(got.elapsed());
+        let early = std::mem::take(&mut self.announce) && due == dhcp::Phase::Bound;
+        let phase = if early {
+            log::info!("{}: renewing the lease to send the new hostname", self.name);
+            dhcp::Phase::Renewing
+        } else {
+            due
+        };
         match phase {
             dhcp::Phase::Bound => self.next = got + lease.t1(),
             dhcp::Phase::Expired => {
@@ -271,6 +295,13 @@ impl Link<'_> {
                     Renewal::Refused => {
                         self.drop_lease("the DHCP server refused to extend the lease");
                         self.next = Instant::now();
+                    }
+                    Renewal::NoAnswer if early => {
+                        log::warn!(
+                            "{}: no answer; the new hostname goes with the next renewal",
+                            self.name
+                        );
+                        self.next = got + lease.t1();
                     }
                     Renewal::NoAnswer => {
                         // Keep the address until the lease really expires.
@@ -322,6 +353,7 @@ pub fn manage_link(
         lease: None,
         last_down: None,
         next: Instant::now(),
+        announce: false,
     };
     link.set(if link.up {
         LinkState::Configuring

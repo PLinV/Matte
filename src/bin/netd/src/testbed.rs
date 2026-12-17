@@ -133,9 +133,10 @@ fn serve_dhcp(iface: &str) -> ! {
             continue;
         };
         log::info!(
-            "testbed: DHCP {} from {:02x?}",
+            "testbed: DHCP {} from {:02x?}, hostname {}",
             if kind == 1 { "discover" } else { "request" },
-            &p[28..34]
+            &p[28..34],
+            option(p, 12).map_or("none".into(), String::from_utf8_lossy)
         );
         let reply_kind = match kind {
             1 => 2, // DISCOVER -> OFFER

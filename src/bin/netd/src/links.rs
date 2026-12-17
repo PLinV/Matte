@@ -32,6 +32,8 @@ pub enum Event {
     /// iwd joined another network on this station: the lease is not valid
     /// there.
     Rejoin,
+    /// The hostname changed: a link with a lease tells its DHCP server.
+    Renamed,
     /// The link is gone (or renamed, or replaced): the thread ends.
     Gone,
 }
@@ -135,6 +137,15 @@ pub fn rejoin(name: &str) {
     if let Some(r) = reg() {
         if let Some(t) = r.threads.get(name) {
             let _ = t.tx.send(Event::Rejoin);
+        }
+    }
+}
+
+/// The hostname changed.
+pub fn renamed() {
+    if let Some(r) = reg() {
+        for t in r.threads.values() {
+            let _ = t.tx.send(Event::Renamed);
         }
     }
 }

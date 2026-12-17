@@ -29,6 +29,7 @@ mod dns;
 mod lease;
 mod links;
 mod manage;
+mod name;
 mod ra;
 mod sntp;
 mod tailscale;
@@ -466,8 +467,11 @@ fn main() {
             let _ = ctl.set_addr("lo", Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0));
             let _ = ctl.set_up("lo");
         }
-        // Before any link is configured: the kill switch may have to be up.
+        // Before any link is configured: the kill switch may have to be up,
+        // and DHCP sends the hostname.
         vpn::prepare(&shared);
+        name::start();
+        std::thread::spawn(name::run);
         // Links as the kernel reports them: Ethernet ones, including USB
         // adapters plugged in later, are managed at once; Wi-Fi ones when
         // iwd reports them as stations (wifi.rs). See links.rs.
