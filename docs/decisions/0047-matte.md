@@ -17,7 +17,9 @@ system's own: quiet, plain, there when asked.
 - Every "TV OS" in text: UI strings, errors, Settings' version row, the
   official repository's name (`matte-repo.toml`), docs, comments.
 - The name the box gives itself: hostname `matte`, Bluetooth `Matte`, the
-  CEC OSD name `Matte` (five bytes, as "TV OS" was).
+  CEC OSD name `Matte` (five bytes, as "TV OS" was). The hostname and the
+  Bluetooth name are now the defaults: the viewer can give the box a name
+  of its own (decision 0064).
 - The boot splash and Home's top bar draw the glyph and the wordmark
   (`Glyph`, `Wordmark`, `Lockup`, generated into `brand.slint` by `tools/brand.py`).
 - The design tokens (`theme.slint`, design system 0.2): warm Graphite and

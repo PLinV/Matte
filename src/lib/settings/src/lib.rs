@@ -525,6 +525,11 @@ pub struct Settings {
     /// VPN's still come first (decision 0051). A link not listed: Automatic.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub dns_servers: std::collections::BTreeMap<String, Vec<String>>,
+    /// The box's name, as the router, Tailscale and Bluetooth devices show
+    /// it (decision 0064); `None`: [`DEFAULT_DEVICE_NAME`]. The hostname
+    /// is made from it ([`hostname_of`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
     /// What music is (names, covers) may be looked up on the internet
     /// (MusicBrainz, the Cover Art Archive) when a file or a CD doesn't say,
     /// and its lyrics on LRCLIB (decision 0061). Off by default: the box
@@ -603,6 +608,7 @@ impl Default for Settings {
             time_zone: None,
             time_server: None,
             dns_servers: Default::default(),
+            device_name: None,
             music_lookup_online: false,
             lyrics_lookup_online: false,
             bluetooth_enabled: true,
@@ -668,6 +674,20 @@ impl Settings {
 
     pub fn audio_device_disabled(&self, id: &str) -> bool {
         self.audio_devices.get(id).is_some_and(|d| d.disabled)
+    }
+
+    /// The box's name: the one chosen, else [`DEFAULT_DEVICE_NAME`] (also
+    /// when the file holds one that couldn't be typed).
+    pub fn device_name(&self) -> &str {
+        self.device_name
+            .as_deref()
+            .filter(|n| parse_device_name(n).ok().flatten().as_deref() == Some(*n))
+            .unwrap_or(DEFAULT_DEVICE_NAME)
+    }
+
+    /// The box's hostname, made from its name.
+    pub fn hostname(&self) -> String {
+        hostname_of(self.device_name())
     }
 
     /// Defaults for a newly seen device named `name`.
@@ -1022,6 +1042,71 @@ pub fn parse_time_server(s: &str) -> Option<(String, u16)> {
     let digits = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     (name && (!digits || host.parse::<std::net::Ipv4Addr>().is_ok()))
         .then(|| (host.to_string(), port))
+}
+
+/// The box's name when the viewer gave it none.
+pub const DEFAULT_DEVICE_NAME: &str = "Matte";
+
+/// The hostname when nothing of the name is left for one.
+pub const DEFAULT_HOSTNAME: &str = "matte";
+
+/// The longest name the box can be given, in characters: the longest
+/// hostname, so a plain name loses nothing in it.
+pub const DEVICE_NAME_MAX: usize = 63;
+
+/// A name typed for the box, trimmed: `Ok(None)` when it is empty or the
+/// default one (the default then), or why it can't be one.
+pub fn parse_device_name(s: &str) -> Result<Option<String>, String> {
+    let name = s.trim();
+    if name.chars().count() > DEVICE_NAME_MAX {
+        return Err(format!("A name has {DEVICE_NAME_MAX} characters at most"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("A name can't have control characters".into());
+    }
+    Ok((!name.is_empty() && name != DEFAULT_DEVICE_NAME).then(|| name.to_string()))
+}
+
+/// The hostname for the box's name (RFC 1123: lowercase ASCII letters,
+/// digits and hyphens, 63 at most, no hyphen first or last): letters lose
+/// their accents, apostrophes go, anything else between words becomes one
+/// hyphen. "Paul's TV, salon" is "pauls-tv-salon"; a name with nothing
+/// left (only symbols, or a script without Latin letters) is
+/// [`DEFAULT_HOSTNAME`].
+pub fn hostname_of(name: &str) -> String {
+    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    let mut host = String::new();
+    let mut gap = false;
+    let mut buf = [0u8; 4];
+    for c in name.nfkd().filter(|c| !is_combining_mark(*c)) {
+        let part: &str = match c {
+            'ß' => "ss",
+            'æ' | 'Æ' => "ae",
+            'œ' | 'Œ' => "oe",
+            'ø' | 'Ø' => "o",
+            'đ' | 'Đ' | 'ð' | 'Ð' => "d",
+            'ł' | 'Ł' => "l",
+            'þ' | 'Þ' => "th",
+            '\'' | '\u{2019}' => continue,
+            c if c.is_ascii_alphanumeric() => c.to_ascii_lowercase().encode_utf8(&mut buf),
+            _ => {
+                gap = true;
+                continue;
+            }
+        };
+        if gap && !host.is_empty() {
+            host.push('-');
+        }
+        gap = false;
+        host.push_str(part);
+    }
+    host.truncate(63);
+    let host = host.trim_end_matches('-');
+    if host.is_empty() {
+        DEFAULT_HOSTNAME.into()
+    } else {
+        host.into()
+    }
 }
 
 /// How many DNS servers a link can be given by hand.
@@ -1505,6 +1590,63 @@ mod tests {
             "::1",
         ] {
             assert_eq!(ok(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn device_names() {
+        assert_eq!(parse_device_name("  Salon  "), Ok(Some("Salon".into())));
+        assert_eq!(parse_device_name(""), Ok(None));
+        assert_eq!(parse_device_name("   "), Ok(None));
+        assert_eq!(parse_device_name("Matte"), Ok(None));
+        let longest = "é".repeat(DEVICE_NAME_MAX);
+        assert_eq!(parse_device_name(&longest), Ok(Some(longest.clone())));
+        assert!(parse_device_name(&format!("{longest}a")).is_err());
+        assert!(parse_device_name("a\nb").is_err());
+
+        let mut s = Settings::default();
+        assert_eq!((s.device_name(), s.hostname().as_str()), ("Matte", "matte"));
+        s.device_name = Some("TV du salon".into());
+        assert_eq!((s.device_name(), s.hostname().as_str()), ("TV du salon", "tv-du-salon"));
+        // Put in the file by hand: not a name that could be typed.
+        s.device_name = Some("a\u{7}b".into());
+        assert_eq!(s.device_name(), "Matte");
+        s.device_name = Some(" Salon".into());
+        assert_eq!(s.device_name(), "Matte");
+
+        let text = toml::to_string(&Settings::default()).unwrap();
+        assert!(!text.contains("device_name"), "{text}");
+        let named: Settings = toml::from_str("device_name = \"Chambre\"").unwrap();
+        assert_eq!(named.device_name(), "Chambre");
+    }
+
+    #[test]
+    fn hostnames() {
+        for (name, host) in [
+            ("Matte", "matte"),
+            ("TV du salon", "tv-du-salon"),
+            ("Paul's TV, salon", "pauls-tv-salon"),
+            ("Paul\u{2019}s TV", "pauls-tv"),
+            ("Télé de Léa", "tele-de-lea"),
+            ("Çà et là", "ca-et-la"),
+            ("Große Stube", "grosse-stube"),
+            ("Œuvre Ærø Łódź", "oeuvre-aero-lodz"),
+            ("  --TV--  ", "tv"),
+            ("TV 2", "tv-2"),
+            ("a_b.c", "a-b-c"),
+            ("ＴＶ", "tv"),
+            ("テレビ", "matte"),
+            ("!!!", "matte"),
+            ("", "matte"),
+        ] {
+            assert_eq!(hostname_of(name), host, "{name}");
+        }
+        let long = hostname_of(&format!("{} b", "a".repeat(62)));
+        assert_eq!(long, "a".repeat(62));
+        assert_eq!(hostname_of(&"ab".repeat(40)).len(), 63);
+        for name in ["TV du salon", "x".repeat(63).as_str(), "Œ-ß 1"] {
+            let h = hostname_of(name);
+            assert!(parse_time_server(&h).is_some(), "{h}: a valid hostname");
         }
     }
 }
