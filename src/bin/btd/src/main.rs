@@ -24,7 +24,9 @@
 //!     goes to the shell (`BtStatus::prompt`);
 //!   - stops a scan the shell stopped renewing (`SCAN_LEASE`);
 //!   - keeps the adapter on or off as the `bluetooth_enabled` setting says
-//!     (at boot, and as soon as the shell writes a change).
+//!     (at boot, and as soon as the shell writes a change);
+//!   - names the adapter as the box is named (`device_name`, decision
+//!     0064): what phones and speakers show.
 //!
 //! Without `--manage` (a development PC) it only reports: no agent, no
 //! power on or off, requests refused, so the host's Bluetooth is left alone.
@@ -293,6 +295,9 @@ fn run(shared: Shared) {
     // the bus) means registering again.
     let mut agent_owner: Option<(String, String)> = None;
     let mut adapter_seen: Option<String> = None;
+    // The name asked of the adapter and not seen on it yet: asked once,
+    // not at every wake while BlueZ refuses it.
+    let mut alias_asked: Option<String> = None;
     // When each paired device is next tried (Auto connect); empty at boot
     // and when Bluetooth is switched on, so they are tried at once.
     let mut next_try: HashMap<String, Instant> = HashMap::new();
@@ -349,13 +354,33 @@ fn run(shared: Shared) {
                         p,
                         prop::<bool>(a, "Powered").unwrap_or(false),
                         prop::<String>(a, "Address"),
+                        prop::<String>(a, "Alias"),
                     )
                 });
                 match &apath {
-                    Some((p, powered, address)) => {
+                    Some((p, powered, address, alias)) => {
                         if adapter_seen.as_deref() != Some(p.as_str()) {
                             log::info!("bt: adapter {p} ({})", address.clone().unwrap_or_default());
                             adapter_seen = Some(p.clone());
+                            alias_asked = None;
+                        }
+                        // Asked again if BlueZ forgets it (bluetoothd
+                        // restarted with its own name).
+                        let name = settings.get().device_name().to_string();
+                        if alias.as_deref() == Some(name.as_str()) {
+                            alias_asked = None;
+                        } else if alias_asked.as_deref() != Some(name.as_str()) && managing() {
+                            match set_prop(
+                                &bus,
+                                p,
+                                "org.bluez.Adapter1",
+                                "Alias",
+                                Value::from(name.as_str()),
+                            ) {
+                                Ok(()) => log::info!("bt: adapter named {name}"),
+                                Err(e) => log::warn!("bt: can't name the adapter {name}: {e}"),
+                            }
+                            alias_asked = Some(name);
                         }
                         // The adapter as the setting says. Off, BlueZ
                         // disconnects every device and stops any scan.
