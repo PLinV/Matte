@@ -136,7 +136,8 @@ impl Settings {
                     .collect();
                 later(move |s| {
                     for (key, buf) in decoded {
-                        s.app_icons.insert(key, Some(matte_picture::rgba_image(buf)));
+                        s.app_icons
+                            .insert(key, Some(matte_picture::rgba_image(buf)));
                     }
                 });
             });
@@ -255,7 +256,10 @@ impl Settings {
             .name("app-uninstall".into())
             .spawn(move || {
                 use matte_api::appd;
-                let r = appd::call::<_, matte_api::Empty>(appd::UNINSTALL, &appd::Id { id: id.clone() });
+                let r = appd::call::<_, matte_api::Empty>(
+                    appd::UNINSTALL,
+                    &appd::Id { id: id.clone() },
+                );
                 later(move |s| match r {
                     Ok(_) => {
                         log::info!("apps: {id} uninstalled");
@@ -286,13 +290,16 @@ impl Settings {
             return;
         }
         let name = a.name.clone();
-        let sandboxed = (a.source == matte_app::AppSource::Sandboxed).then(|| PathBuf::from(&a.dir));
+        let sandboxed =
+            (a.source == matte_app::AppSource::Sandboxed).then(|| PathBuf::from(&a.dir));
         let data = matte_settings::data_dir();
         let spawned = std::thread::Builder::new()
             .name("app-clear".into())
             .spawn(move || {
                 let r = match (&sandboxed, store) {
-                    (Some(dir), Clear::Cache) => matte_storage::empty_dir(&sandboxed_folders(dir).2),
+                    (Some(dir), Clear::Cache) => {
+                        matte_storage::empty_dir(&sandboxed_folders(dir).2)
+                    }
                     // appd empties its data and its cache.
                     (Some(_), Clear::Local) => {
                         use matte_api::appd;
@@ -445,11 +452,8 @@ impl Settings {
             r.header = "UNINSTALL".into();
             r.kind = kind::ACTION;
             r.tone = tone::DANGER;
-            r.description = format!(
-                "Removes {} from the box, with everything it kept.",
-                a.name
-            )
-            .into();
+            r.description =
+                format!("Removes {} from the box, with everything it kept.", a.name).into();
         }
 
         // An open app would find its files gone under it.
@@ -558,7 +562,10 @@ mod tests {
         assert!(u.local >= 20_000 && u.local < 30_000, "{u:?}");
         assert!(u.cache >= 10_000 && u.cache < 20_000, "{u:?}");
         assert_eq!(permission_label("network"), "The internet and your network");
-        assert_eq!(permission_label("apps.install"), "Installs and uninstalls apps");
+        assert_eq!(
+            permission_label("apps.install"),
+            "Installs and uninstalls apps"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

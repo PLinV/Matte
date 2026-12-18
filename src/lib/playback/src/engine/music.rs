@@ -4,10 +4,10 @@
 //! Reading a music file is the player's alone (a bad one can't take the
 //! launcher down): the shell only gets words and a picture.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use matte_av::{Media, OpenOptions};
 use matte_ipc::MusicTags;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A bigger picture is left out: the run folder is in memory.
 const MAX_COVER: u64 = 16 << 20;

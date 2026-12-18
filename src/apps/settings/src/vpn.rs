@@ -7,10 +7,10 @@
 //! in netd, so they can be replaced but not seen.
 
 use super::*;
-use std::io::Read;
-use std::path::{Path, PathBuf};
 use matte_app::TextLayout;
 use matte_wireguard::{Config, Endpoint, Key, Typed};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 /// A page open over Network & internet, innermost last in `VpnUi::pages`.
 #[derive(Debug, Clone, PartialEq)]

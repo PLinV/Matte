@@ -487,7 +487,8 @@ impl Session {
         let mut media = match input {
             PlayerInput::Container { headers, .. } => {
                 let media = if remote {
-                    let source: Box<dyn matte_av::Source> = if matte_http::hls::is_playlist_url(uri) {
+                    let source: Box<dyn matte_av::Source> = if matte_http::hls::is_playlist_url(uri)
+                    {
                         live = true;
                         let (source, ts) = open_hls(uri, headers, &closed, kept)?;
                         timeshift = Some(ts);

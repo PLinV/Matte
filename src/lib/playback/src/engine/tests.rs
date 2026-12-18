@@ -3,13 +3,13 @@ use super::{
     take_back, timeshift, volume_now, AudioFormat, Merger, OutSize, SentVolume, Session, Sink,
     AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US,
 };
+use matte_ipc::PlayerEvent;
+use matte_ipc::{CustomInput, DynamicRange, PlaybackStats, PlayerInput, VideoStats};
+use matte_media::video::{mono_ns, Pick};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use matte_ipc::PlayerEvent;
-use matte_ipc::{CustomInput, DynamicRange, PlaybackStats, PlayerInput, VideoStats};
-use matte_media::video::{mono_ns, Pick};
 
 /// What the CPU may decode (decision 0063): the setting, the board's list,
 /// the viewer's where the board lets them have one.

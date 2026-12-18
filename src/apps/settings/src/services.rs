@@ -3,8 +3,8 @@
 //! their news reaches the UI thread through `later`.
 
 use crate::Update;
-use std::time::Duration;
 use matte_ipc::*;
+use std::time::Duration;
 
 pub fn start() {
     follow(

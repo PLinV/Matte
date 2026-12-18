@@ -534,9 +534,10 @@ impl Settings {
                     // A Bluetooth device that isn't connected can still be
                     // chosen: choosing it connects it.
                     let (description, unavailable) = match (out, self.bt_audio_connectable(id)) {
-                        (Some(o), _) => {
-                            (matte_settings::labels::output_kind(o.kind).to_string(), None)
-                        }
+                        (Some(o), _) => (
+                            matte_settings::labels::output_kind(o.kind).to_string(),
+                            None,
+                        ),
                         (None, Some(Ok(()))) => {
                             let busy = matte_settings::outputs::bt_address(id)
                                 .and_then(|a| self.bt_device(a))
@@ -702,8 +703,16 @@ impl Settings {
             ChoiceKind::KeyboardLayoutOf(_) => (
                 "Keyboard layout",
                 "What this keyboard types. Each keyboard keeps its own.",
-                KeyboardLayout::ALL.into_iter()
-                    .map(|layout| opt(layout.label(), String::new(), None, ChoiceValue::KeyboardLayout(layout)))
+                KeyboardLayout::ALL
+                    .into_iter()
+                    .map(|layout| {
+                        opt(
+                            layout.label(),
+                            String::new(),
+                            None,
+                            ChoiceValue::KeyboardLayout(layout),
+                        )
+                    })
                     .collect(),
             ),
             ChoiceKind::Wifi(_) | ChoiceKind::VpnRemove(_) => unreachable!("handled above"),

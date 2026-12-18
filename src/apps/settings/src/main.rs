@@ -30,13 +30,6 @@ mod vpn;
 slint::include_modules!();
 
 use choice::*;
-use nav::*;
-use net::*;
-use rows::*;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
 use matte_app::{App, AppInfo, DisplayInfo, Event, SystemEvent, SystemRequest, TextRequest, Tone};
 use matte_display::Mode;
 use matte_ipc::*;
@@ -46,6 +39,13 @@ use matte_settings::{
     SubtitleBackground, SubtitleColour, SubtitleHdrBrightness, SubtitleSize, SurroundMode,
     ToneMapping,
 };
+use nav::*;
+use net::*;
+use rows::*;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The Bluetooth scan's lease (btd stops it after two minutes) is renewed
 /// this often while the pairing page is open.
@@ -384,7 +384,11 @@ fn main() {
         })
         .collect();
     ui.set_categories(ModelRc::new(VecModel::from(cats)));
-    let build = if matte_ipc::logger::development() { " · development build" } else { "" };
+    let build = if matte_ipc::logger::development() {
+        " · development build"
+    } else {
+        ""
+    };
     ui.set_version(format!("Matte {}{build}", env!("CARGO_PKG_VERSION")).into());
     let settings = Settings {
         app: app.clone(),
@@ -878,9 +882,11 @@ impl Settings {
     /// The summary from the drives last read and the apps measured, and
     /// the rows below it.
     fn show_storage(&mut self) {
-        let apps = self
-            .storage_sizes_complete()
-            .map(|sizes| sizes.values().fold(0u64, |total, size| total.saturating_add(*size)));
+        let apps = self.storage_sizes_complete().map(|sizes| {
+            sizes
+                .values()
+                .fold(0u64, |total, size| total.saturating_add(*size))
+        });
         let summary = storage::internal_summary(&self.storage, self.volumes(), apps);
         if let Some(ui) = self.ui.upgrade() {
             ui.set_storage_summary(storage::summary_data(&summary));

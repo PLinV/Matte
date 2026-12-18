@@ -96,8 +96,8 @@ impl Settings {
         use matte_api::update::State;
         let mut rows = Rows::default();
         let Some(u) = &self.updater else {
-            rows.info("Updates", "Not available")
-                .description = "The update service isn't running.".into();
+            rows.info("Updates", "Not available").description =
+                "The update service isn't running.".into();
             return rows.finish();
         };
         if let Some(v) = &u.rolled_back {
@@ -108,10 +108,7 @@ impl Settings {
         let (value, tone_now) = match u.state {
             State::Idle => ("Up to date".to_string(), tone::SUCCESS),
             State::Checking => ("Checking…".into(), 0),
-            State::Downloading => (
-                format!("Downloading {}%", u.progress.unwrap_or(0) / 10),
-                0,
-            ),
+            State::Downloading => (format!("Downloading {}%", u.progress.unwrap_or(0) / 10), 0),
             State::Ready => ("Ready".into(), tone::SUCCESS),
             State::Trial => ("Starting the new version".into(), 0),
             State::Failed => ("Didn't work".into(), tone::WARNING),

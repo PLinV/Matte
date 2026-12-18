@@ -171,7 +171,8 @@ impl Settings {
 
     /// Sound > Disabled devices.
     pub(crate) fn disabled_rows(&self, ui: &SettingsWindow) -> (Vec<SettingRow>, Vec<RowId>) {
-        let disabled = matte_settings::outputs::disabled_list(self.store.get(), self.audio.as_ref());
+        let disabled =
+            matte_settings::outputs::disabled_list(self.store.get(), self.audio.as_ref());
         let mut rows = Rows::default();
         if disabled.is_empty() {
             rows.info("No disabled device", "").description =

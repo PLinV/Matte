@@ -3,8 +3,8 @@
 //! steps the SDK hands over (`App::on_script_step`).
 
 use crate::{DisplayState, Settings, Update};
-use std::rc::Rc;
 use matte_display::Mode;
+use std::rc::Rc;
 
 /// Run one of the demo steps; whether `step` is one.
 pub fn step(s: &mut Settings, step: &str) -> bool {

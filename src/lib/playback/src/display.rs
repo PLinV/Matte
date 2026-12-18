@@ -158,8 +158,8 @@ fn hdr(plan: &mut DisplayPlan, info: &MediaInfo, caps: Option<&DisplayCaps>, s: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use matte_ipc::HdrMastering;
+    use std::path::Path;
 
     fn policy() -> DisplayPolicy {
         DisplayPolicy::load_from(

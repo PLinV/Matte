@@ -40,11 +40,6 @@ use pipeline::Pipeline;
 use session::*;
 use sound::*;
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
-use std::time::Duration;
 use matte_av::{Frame, Media, Pcm, Transfer};
 use matte_http::stream::{Cancel, Stream};
 use matte_http::timeshift::{self, Buffer as Timeshift};
@@ -53,6 +48,11 @@ use matte_media::video::{
     mono_ns, ClockPoint, Encoding, Kind, PlaneFrame as RingPlaneFrame, Ring, SubtitleLayer,
     Surface as RingSurface, YuvPixels,
 };
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// Video frames buffered ahead, in memory: frames at the screen's size.
 const RING_BUDGET_BYTES: usize = 160 << 20;
