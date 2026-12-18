@@ -3,7 +3,7 @@
 **Decision.** HDR video (PQ / HDR10, HLG) shown while the TV isn't in HDR
 (HDR Off, or a TV or GPU that can't take it, decision 0013) is
 tone-mapped into SDR by the player, with a curve the user picks: Settings
-> Display > Tone mapping. HDR10 decoded on the GPU with the Natural curve
+> Display > Advanced > Tone mapping. HDR10 decoded on the GPU with the Natural curve
 is tone-mapped by the GPU and stays there (see *On the GPU*). Where the
 shell draws with the GPU (decision 0044), the rest is tone-mapped by its
 shader with the same curves, whether the frame was decoded on the GPU or

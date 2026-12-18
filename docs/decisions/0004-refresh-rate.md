@@ -89,7 +89,7 @@ VRR TVs.
 
 At 24 Hz what is drawn over a video (the player's controls, Quick
 settings, a toast) moves 24 times a second and stutters. Settings >
-Display > **Prefer refresh rate multiples** (`prefer_refresh_multiples`,
+Display > Advanced > **Prefer refresh rate multiples** (`prefer_refresh_multiples`,
 off by default: the exact rate stays the purist's default) picks the
 lowest multiple of the video's rate from 50 Hz up (`SMOOTH_HZ`): 24 fps
 at 72 Hz, else 120; 25 fps at 50; 30 fps at 60. Each frame is shown the

@@ -35,13 +35,6 @@ impl Settings {
             HdrMode::Off => "Never switch the TV to HDR; HDR video is tone-mapped.",
         }
         .into();
-        let tone = self.store.get().tone_mapping;
-        rows.push(
-            RowId::Choice(ChoiceKind::ToneMapping),
-            "Tone mapping",
-            tone.label(),
-        )
-        .description = tone_mapping_description(tone).into();
 
         let matching = self.effective_frame_rate_matching();
         let at = disp
@@ -63,46 +56,6 @@ impl Settings {
             FrameRateMatching::Off => format!("Video plays at {at}, the refresh rate above."),
         }
         .into();
-        let r = rows.push(
-            RowId::PreferRefreshMultiples,
-            "Prefer refresh rate multiples",
-            "",
-        );
-        r.kind = kind::SWITCH;
-        r.disabled = matching == FrameRateMatching::Off;
-        // Greyed out, it does nothing: shown off, whatever is saved.
-        r.on = s.prefer_refresh_multiples && !r.disabled;
-        r.description = if r.disabled {
-            "Needs Match content frame rate."
-        } else if r.on {
-            "24 fps plays at 72 or 120 Hz if the TV offers it: menus stay smooth."
-        } else {
-            "Video plays at its own rate, even 24 Hz, where menus stutter."
-        }
-        .into();
-
-        // Decision 0063: the CPU decodes what the hardware can't, or not.
-        let (no_software, viewer_sets) = self.no_software();
-        let mode = s.software_decoding;
-        rows.push(
-            RowId::Choice(ChoiceKind::SoftwareDecoding),
-            "Software video decoding",
-            mode.label(),
-        )
-        .description = software_decoding_description(mode, &no_software).into();
-        // A PC: the viewer says which codecs the processor keeps up with.
-        if mode == SoftwareDecoding::Partial && viewer_sets {
-            for (i, (codec, label)) in matte_policy::SOFTWARE_CODECS.iter().enumerate() {
-                let r = rows.push(RowId::SoftwareCodec(codec.to_string()), label, "");
-                r.kind = kind::SWITCH;
-                r.on = !no_software.iter().any(|c| c == codec);
-                if i == 0 {
-                    r.header = "SOFTWARE DECODING".into();
-                    r.description = "Off: plays only when the hardware decodes it.".into();
-                }
-            }
-        }
-
         if let Some(d) = &disp {
             let hdr = match (d.hdr_pq, d.hdr_hlg) {
                 (true, true) => "HDR10, HLG",
@@ -157,10 +110,80 @@ impl Settings {
         r.kind = kind::SWITCH;
         r.on = s.cec_take_over_input;
         r.description = "When the box wakes, also switch the TV to this input.".into();
+        // Last: nobody needs it every day.
+        let r = rows.push(RowId::DisplayAdvanced, "Advanced", "");
+        r.header = "MORE".into();
+        r.description =
+            "Tone mapping, refresh rate multiples, software decoding, sleep with the TV".into();
+        rows.finish()
+    }
+
+    /// Display > Advanced: what hardly anyone needs to change.
+    pub(crate) fn display_advanced_rows(&self) -> (Vec<SettingRow>, Vec<RowId>) {
+        let s = self.store.get();
+        let mut rows = Rows::default();
+
+        let tone = s.tone_mapping;
+        let r = rows.push(
+            RowId::Choice(ChoiceKind::ToneMapping),
+            "Tone mapping",
+            tone.label(),
+        );
+        r.header = "VIDEO".into();
+        r.description = tone_mapping_description(tone).into();
+
+        let matching = self.effective_frame_rate_matching();
+        let r = rows.push(
+            RowId::PreferRefreshMultiples,
+            "Prefer refresh rate multiples",
+            "",
+        );
+        r.kind = kind::SWITCH;
+        r.disabled = matching == FrameRateMatching::Off;
+        // Greyed out, it does nothing: shown off, whatever is saved.
+        r.on = s.prefer_refresh_multiples && !r.disabled;
+        r.description = if r.disabled {
+            "Needs Match content frame rate."
+        } else if r.on {
+            "24 fps plays at 72 or 120 Hz if the TV offers it: menus stay smooth."
+        } else {
+            "Video plays at its own rate, even 24 Hz, where menus stutter."
+        }
+        .into();
+
         let r = rows.push(RowId::FollowTvStandby, "Sleep when the TV turns off", "");
+        r.header = "TV".into();
         r.kind = kind::SWITCH;
         r.on = s.cec_follow_tv_standby;
         r.description = "When the TV goes to standby, the box goes to sleep too.".into();
+
+        // Decision 0063: the CPU decodes what the hardware can't, or not.
+        let (no_software, viewer_sets) = self.no_software();
+        let mode = s.software_decoding;
+        let r = rows.push(
+            RowId::Choice(ChoiceKind::SoftwareDecoding),
+            "Software video decoding",
+            mode.label(),
+        );
+        r.header = "DECODING".into();
+        r.description = software_decoding_description(mode, &no_software).into();
+        // A PC: the viewer says which codecs the processor keeps up with.
+        if mode == SoftwareDecoding::Partial && viewer_sets {
+            for (i, (codec, label)) in matte_policy::SOFTWARE_CODECS.iter().enumerate() {
+                let r = rows.push(RowId::SoftwareCodec(codec.to_string()), label, "");
+                r.kind = kind::SWITCH;
+                r.on = !no_software.iter().any(|c| c == codec);
+                if i == 0 {
+                    r.header = "SOFTWARE DECODING".into();
+                    r.description = "Off: plays only when the hardware decodes it.".into();
+                }
+            }
+        }
         rows.finish()
+    }
+
+    /// Display > Advanced is open (Display's only sub-page).
+    pub(crate) fn display_advanced_open(&self) -> bool {
+        self.nav.settings_cat == CAT_DISPLAY && self.nav.sub_depth() > 0
     }
 }

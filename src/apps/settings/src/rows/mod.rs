@@ -44,6 +44,8 @@ pub(super) enum RowId {
     /// Display: refresh rate multiples over the video's own (decision 0004).
     PreferRefreshMultiples,
     FollowTvStandby,
+    /// Opens Display > Advanced.
+    DisplayAdvanced,
     /// Whether the box updates on its own (decision 0054).
     AutomaticUpdates,
     /// A codec (FFmpeg's name) the CPU may decode, or not, while software
@@ -637,6 +639,10 @@ impl Settings {
             | RowId::VpnSaveEdit(_)
             | RowId::VpnSave { .. }) => self.vpn_activate(id),
             RowId::Tailscale(a) => self.tailscale_activate(a),
+            RowId::DisplayAdvanced => {
+                self.nav.open_sub_page();
+                Ok(())
+            }
             RowId::BtDevice(address) => {
                 self.bt_page = Some(BtPage::Device(address));
                 self.nav.open_sub_page();
@@ -874,6 +880,7 @@ impl Settings {
             _ if cat == CAT_NETWORK && self.vpn_page().is_some() => {
                 self.vpn_title(self.vpn_page().expect("open"))
             }
+            _ if cat == CAT_DISPLAY && self.display_advanced_open() => "Advanced".into(),
             _ if cat == CAT_SOUND && self.disabled_list_open() => "Disabled devices".into(),
             _ => CATEGORIES[cat].0.to_string(),
         };
@@ -885,6 +892,7 @@ impl Settings {
                 Some(p) => self.vpn_rows(p, &ui),
                 None => self.net_rows(&ui),
             },
+            CAT_DISPLAY if self.display_advanced_open() => self.display_advanced_rows(),
             CAT_DISPLAY => self.display_rows(),
             CAT_SOUND => match self.sub_page_device() {
                 Some(id) => self.audio_device_rows(&id),

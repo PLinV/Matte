@@ -5,9 +5,11 @@ do, not the subsystem behind it, and each setting appears in exactly one
 place. In order, most used first:
 
 1. **Network & internet**: Wi-Fi, Ethernet, connection details, VPN (a page of its own).
-2. **Display**: Picture (Resolution, Refresh rate), Video (HDR, Tone
-   mapping, Match content frame rate), TV (what the TV reports, HDMI-CEC,
-   Wake switches TV input, Sleep when the TV turns off).
+2. **Display**: Picture (Resolution, Refresh rate), Video (HDR, Match
+   content frame rate), TV (what the TV reports, HDMI-CEC, Wake switches
+   TV input), then Advanced, a page for what hardly anyone changes (Tone
+   mapping, Prefer refresh rate multiples, Sleep when the TV turns off,
+   Software video decoding last).
 3. **Sound**: output devices and their own pages.
 4. **Remotes & devices**: Bluetooth (switch, paired devices, pairing),
    every input device read and its profile, the remote and controller

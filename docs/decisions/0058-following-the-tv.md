@@ -6,7 +6,7 @@ taking its remote's keys (decision 0018):
 - **The TV turns off.** On `<Standby>`, the box goes to sleep: what plays
   pauses and the screen goes off, as with Power > Sleep, without sending
   the TV a standby of its own. Waking then wakes the TV too (One Touch
-  Play), as after Power > Sleep. Settings > Display > TV has a switch,
+  Play), as after Power > Sleep. Settings > Display > Advanced has a switch,
   Sleep when the TV turns off, on by default.
 - **The TV switches to another input.** When another device becomes the
   active source (`<Active Source>`, or the TV's `<Routing Change>`) while
