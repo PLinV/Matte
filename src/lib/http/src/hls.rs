@@ -6,7 +6,8 @@
 //! no network of its own (decision 0024).
 //!
 //! A live playlist is joined three segments from its end, and reloaded
-//! once its target duration has passed; its segments go into a time-shift
+//! once its last segment's duration has passed since the load began; its
+//! segments go into a time-shift
 //! buffer (`timeshift`), on a time line made of their durations. A
 //! playlist with an end (a recording) is read from its start to its end,
 //! no faster than it is read. Seeking only moves within what is kept.
@@ -397,6 +398,7 @@ impl Inner {
             if self.closed() {
                 return Err(Stop::Closed);
             }
+            let loaded_at = Instant::now();
             let (media, _) = match self.media(&url) {
                 Ok(m) => {
                     failures = 0;
@@ -511,14 +513,18 @@ impl Inner {
             if last_progress.elapsed() > GIVE_UP {
                 return Err(Stop::Failed("the channel stopped sending".into()));
             }
-            // Reloaded once a segment's time has passed; sooner when it
-            // had nothing new (RFC 8216, 6.3.4).
-            let wait = if got_new {
-                media.target_duration
-            } else {
-                media.target_duration / 2.0
-            };
-            self.pause(Duration::from_secs_f64(wait.clamp(0.5, 10.0)))?;
+            // Reloaded once the last segment's time has passed since this
+            // load began, half that when it had nothing new: waiting the
+            // target duration after the segments were fetched leaves a
+            // playlist of short segments under a long target (Twitch: 2 s
+            // and 6 s) behind its edge by more than it was joined.
+            let step = segs
+                .last()
+                .map_or(media.target_duration, |s| s.duration)
+                .clamp(0.5, media.target_duration.max(0.5));
+            let wait = if got_new { step } else { step / 2.0 };
+            let wait = (wait - loaded_at.elapsed().as_secs_f64()).clamp(0.0, 10.0);
+            self.pause(Duration::from_secs_f64(wait))?;
         }
     }
 }

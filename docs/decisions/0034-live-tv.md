@@ -129,8 +129,12 @@ it open files or other hosts.
   sound is a rendition of its own (`EXT-X-MEDIA` with a URI) is chosen
   only when there is no other, and plays without sound for now.
 - **Live.** Joined three segments from the end, as players do: close to
-  live, with segments to spare. The playlist is reloaded once its target
-  duration has passed (half of it when nothing was new, RFC 8216 6.3.4).
+  live, with segments to spare. The playlist is reloaded once its last
+  segment's duration has passed since the previous load began (half of it
+  when nothing was new). Not its target duration, nor counted from when
+  the segments were fetched: Twitch announces 6 s for segments of 2 s,
+  and that wait left the reader behind the 6 s it was joined with, the
+  picture stopping every few seconds.
   Segments are read in order, into the time-shift buffer, as they come.
   One that fails is
   skipped (a live segment can expire between the playlist and the
