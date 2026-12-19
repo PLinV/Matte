@@ -3,7 +3,7 @@
 //! [`Client`] is for small requests (an API, a picture), with a size limit
 //! on every answer. [`stream::Stream`] reads media: by range, buffered
 //! ahead, reconnecting by itself. [`hls::Stream`] reads an HLS playlist's
-//! segments as one stream.
+//! segments as one stream, [`vod::Vod`] an HLS recording as one file.
 //!
 //! Credentials go in headers, never in URLs: URLs end up in logs and on the
 //! player's information panel.
@@ -11,6 +11,7 @@
 pub mod hls;
 pub mod stream;
 pub mod timeshift;
+pub mod vod;
 
 use std::io::Read;
 use std::time::Duration;

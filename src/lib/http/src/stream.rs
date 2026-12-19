@@ -84,7 +84,12 @@ impl Stream {
     /// Open and wait for the first bytes, so that a wrong address or an
     /// expired sign-in fails here, with its reason.
     pub fn open(url: &str, headers: Headers, cancel: Cancel) -> Result<Self, String> {
-        Self::start(url, headers, cancel, None)
+        Self::start(url, headers, cancel, None, 0)
+    }
+
+    /// The same, read from `pos` on.
+    pub fn open_at(url: &str, headers: Headers, cancel: Cancel, pos: u64) -> Result<Self, String> {
+        Self::start(url, headers, cancel, None, pos)
     }
 
     /// A live stream: read as it comes, never by range, kept as `keep`
@@ -95,7 +100,7 @@ impl Stream {
         cancel: Cancel,
         keep: Config,
     ) -> Result<Self, String> {
-        Self::start(url, headers, cancel, Some(Arc::new(Buffer::new(keep)?)))
+        Self::start(url, headers, cancel, Some(Arc::new(Buffer::new(keep)?)), 0)
     }
 
     fn start(
@@ -103,6 +108,7 @@ impl Stream {
         headers: Headers,
         cancel: Cancel,
         live: Option<Arc<Buffer>>,
+        pos: u64,
     ) -> Result<Self, String> {
         let inner = Arc::new(Inner {
             url: url.into(),
@@ -116,7 +122,7 @@ impl Stream {
             cv: Condvar::new(),
         });
         let s = Self { inner, cancel };
-        s.connect(&mut s.inner.state.lock().unwrap(), 0);
+        s.connect(&mut s.inner.state.lock().unwrap(), pos);
         s.wait_for_data()?;
         Ok(s)
     }

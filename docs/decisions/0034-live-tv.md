@@ -155,8 +155,22 @@ it open files or other hosts.
   once when the server no longer has it (404, 410), it is skipped (a live
   segment can expire between the playlist and the request). Segments
   that expired before they were read are skipped too, and said. It fails after 30 s without a new byte.
-- **A playlist that ends** (`EXT-X-ENDLIST`) is read from its start to its
-  end, 32 MB ahead at most: it plays as a live channel does.
+- **A recording** (a playlist that ends, `EXT-X-ENDLIST`, or that only
+  grows, `EXT-X-PLAYLIST-TYPE:EVENT`) of MPEG-TS segments in the clear
+  plays as a file, with its length, seeking anywhere and starting where
+  asked (`matte_http::vod`). Its segments' sizes aren't known before they
+  are read, and asking for each of hours of them would take long: each is
+  given a place in the file in proportion to its duration, at three times
+  its stream's bandwidth, and what it doesn't fill reads as MPEG-TS null
+  packets, which the demuxer drops. The file's bytes follow its time:
+  FFmpeg's bisection on timestamps lands near the time at once (a seek
+  into a 4 h Twitch recording plays in half a second). The last segment
+  takes its exact size (HEAD), so that the file ends with pictures. A
+  segment is read by range from where it is asked, the next one opened
+  halfway through it. One that grows is read on past its end as segments
+  come; its length is the one it had when opened. Other recordings
+  (fragmented MP4, encrypted, ranges of one file) are read from their
+  start to their end, 32 MB ahead at most, as a live channel.
 - **What is in a segment.** MPEG-TS, or fragmented MP4 after its
   initialisation section (`EXT-X-MAP`, sent again when it changes). Byte
   ranges are asked for. AES-128 segments are decrypted (`aes`, `cbc`),

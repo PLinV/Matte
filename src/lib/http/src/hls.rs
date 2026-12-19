@@ -9,8 +9,9 @@
 //! once its last segment's duration has passed since the load began; its
 //! segments go into a time-shift
 //! buffer (`timeshift`), on a time line made of their durations. A
-//! playlist with an end (a recording) is read from its start to its end,
-//! no faster than it is read. Seeking only moves within what is kept.
+//! playlist with an end (a recording `vod` doesn't read) is read from its
+//! start to its end, no faster than it is read. Seeking only moves within
+//! what is kept.
 //!
 //! From a master playlist, the best variant is read first, then a cheaper
 //! one as soon as segments come too slowly for it, and a richer one again
@@ -101,6 +102,8 @@ pub struct Media {
     pub segments: Vec<Segment>,
     /// `EXT-X-ENDLIST`: nothing will be added.
     pub ended: bool,
+    /// `EXT-X-PLAYLIST-TYPE:EVENT`: segments are only added at its end.
+    pub event: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -229,6 +232,7 @@ pub fn parse(text: &str, base: &url::Url) -> Result<Playlist, String> {
                 }
                 "EXT-X-DISCONTINUITY" => discontinuity = true,
                 "EXT-X-ENDLIST" => media.ended = true,
+                "EXT-X-PLAYLIST-TYPE" => media.event = value.trim() == "EVENT",
                 _ => {}
             }
             continue;
@@ -810,7 +814,7 @@ impl Drop for Stream {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use aes::cipher::BlockEncryptMut;
     use std::io::{BufRead, BufReader, Write};
@@ -1091,7 +1095,7 @@ mod tests {
     /// A server answering each request with `answer(path, range, n)`, n
     /// counting the requests for that path: (status, whole body), sent
     /// in part for a Range. Its base address.
-    fn serve(
+    pub(crate) fn serve(
         answer: impl Fn(&str, Option<(u64, Option<u64>)>, u64) -> (u16, Vec<u8>) + Send + 'static,
     ) -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();

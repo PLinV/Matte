@@ -1419,3 +1419,112 @@ fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
     );
     showing.stop(s);
 }
+
+/// Files of `dir` over HTTP, by range and HEAD as CDNs serve them.
+fn serve_files(dir: &std::path::Path) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                let (mut method, mut path, mut from) = (String::new(), String::new(), None);
+                for (i, line) in BufReader::new(s.try_clone().unwrap()).lines().enumerate() {
+                    let Ok(line) = line else { return };
+                    if line.is_empty() {
+                        break;
+                    }
+                    if i == 0 {
+                        let mut w = line.split(' ');
+                        method = w.next().unwrap_or("").to_string();
+                        path = w.next().unwrap_or("").to_string();
+                    }
+                    if let Some(r) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        from = r.split('-').next().and_then(|a| a.parse::<usize>().ok());
+                    }
+                }
+                let Ok(body) = std::fs::read(dir.join(path.trim_start_matches('/'))) else {
+                    let _ = s.write_all(b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n");
+                    return;
+                };
+                let total = body.len();
+                let (status, part, range) = match from {
+                    Some(a) if a >= total => {
+                        let _ = write!(s, "HTTP/1.1 416 No\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n\r\n");
+                        return;
+                    }
+                    Some(a) => (
+                        "206 Partial",
+                        &body[a..],
+                        format!("Content-Range: bytes {a}-{}/{total}\r\n", total - 1),
+                    ),
+                    None => ("200 OK", &body[..], String::new()),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{range}Connection: close\r\n\r\n",
+                    part.len()
+                );
+                if method != "HEAD" {
+                    let _ = s.write_all(part);
+                }
+            });
+        }
+    });
+    base
+}
+
+#[test]
+fn an_hls_recording_has_its_length_and_seeks() {
+    let dir = std::env::temp_dir().join(format!("matte-player-vod-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ok = std::process::Command::new("ffmpeg")
+        .current_dir(&dir)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc2=size=320x240:rate=25:duration=30")
+        // No sound: ALSA's null device takes it as fast as it comes, and
+        // the clock would run to the end.
+        .args(["-c:v", "libx264", "-g", "50", "-pix_fmt", "yuv420p"])
+        .args(["-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod"])
+        .args(["-hls_segment_filename", "s%03d.ts"])
+        .arg("index.m3u8")
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("no ffmpeg CLI with libx264: skipped");
+        return;
+    }
+    let url = format!("{}/index.m3u8", serve_files(&dir));
+    let s = Session::open(
+        &matte_ipc::PlayerInput::container(url, vec![]),
+        Arc::new(|| false),
+        Arc::new(|_| {}),
+    )
+    .unwrap();
+    assert!(!s.sh.live, "a recording, not live");
+    assert!(
+        (29_000..=31_000).contains(&s.info.duration_ms),
+        "{} ms",
+        s.info.duration_ms
+    );
+    assert_eq!(s.info.width, 320);
+    let (mut s, showing) = start(s);
+    assert!(shown_over(&showing, 1500) >= 25, "plays");
+    for at in [21_000, 6_000] {
+        s.seek(at);
+        assert!(
+            wait(|| s.position_ms() >= at + 500),
+            "from {at} ms: at {} ms",
+            s.position_ms()
+        );
+        let p = s.position_ms();
+        assert!(p < at + 3000, "{p} ms after a seek to {at}");
+        assert!(shown_over(&showing, 1000) >= 15, "plays from {at} ms");
+    }
+    showing.stop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
