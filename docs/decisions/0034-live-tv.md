@@ -353,8 +353,8 @@ comes back to the tabs. Under the bar, as Google TV's Live tab:
 
 ## Not yet
 
-DASH; HLS sound in renditions of their own; watching on from the preview without opening the
-channel again; keeping a channel from the tune (rewind before any pause);
+DASH; HLS sound in renditions of their own; watching on from the
+preview without opening the channel again; keeping a channel from the tune (rewind before any pause);
 seeking in what is kept of fMP4 HLS; DVB tuners; reminders and recordings; programme
 pictures from XMLTV; parental ratings that lock a channel; numbers typed
 on the remote to tune.
