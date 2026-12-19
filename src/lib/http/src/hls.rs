@@ -5,13 +5,12 @@
 //! initialisation section). FFmpeg reads them as it reads any stream, with
 //! no network of its own (decision 0024).
 //!
-//! A live playlist is joined three segments and 10 s from its end, and reloaded
-//! once its last segment's duration has passed since the load began; its
-//! segments go into a time-shift
-//! buffer (`timeshift`), on a time line made of their durations. A
-//! playlist with an end (a recording `vod` doesn't read) is read from its
-//! start to its end, no faster than it is read. Seeking only moves within
-//! what is kept.
+//! A live playlist is joined three segments and 10 s from its end, and
+//! reloaded once its last segment's duration has passed since the load
+//! began; its segments go into a time-shift buffer (`timeshift`), on a
+//! time line made of their durations. A playlist with an end (a
+//! recording `vod` doesn't read) is read from its start to its end, no
+//! faster than it is read. Seeking only moves within what is kept.
 //!
 //! From a master playlist, the best variant is read first, then a cheaper
 //! one as soon as segments come too slowly for it, and a richer one again
@@ -565,7 +564,9 @@ impl Inner {
                     failures = 0;
                     m
                 }
-                Err(Stop::Failed(e)) if last_progress.elapsed() < GIVE_UP => {
+                // A playlist missing for a moment (a CDN between two
+                // copies) is asked again, as one that fails.
+                Err(Stop::Failed(e) | Stop::Gone(e)) if last_progress.elapsed() < GIVE_UP => {
                     failures += 1;
                     log::warn!("hls: the playlist: {e}; again");
                     self.pause(Duration::from_millis(500 * failures.min(8) as u64))?;
