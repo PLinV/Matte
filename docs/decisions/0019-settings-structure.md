@@ -16,11 +16,7 @@ place. In order, most used first:
    maps, Keyboard layout last.
 5. **Accessibility**: Subtitles (size, colour, background; decision 0050),
    Reduce motion.
-6. **System**: About, Clock (Time zone), Standby (Screen saver), Power (Power button, Restart,
-   Power off), then Advanced, a page for what hardly anyone changes (Time
-   server, decision 0035). Power button: Sleep (default), Power off or Show
-   menu.
-7. **Storage**: how much is free, then what takes the space. A card
+6. **Storage**: how much is free, then what takes the space. A card
    says "X free of Y" for the internal storage (Y: its partitions'
    sizes; X: what's free outside the read-only system's `/`, `/boot`),
    its bar split into System, Apps and Free; until every app is
@@ -34,17 +30,29 @@ place. In order, most used first:
    the page opens or a drive comes or goes. Optical drives, empty slots
    and an eMMC's boot areas aren't shown. Mounting and ejecting stay
    with Files.
-8. **Diagnostics**: what the TV, the hardware video decoders (VA-API, V4L2),
-   audio devices and Bluetooth report,
-   then init's services, each restartable.
+7. **System**: About, Clock (Time zone), Standby (Screen saver), Power (Power button, Restart,
+   Power off), then Diagnostics and Advanced, pages for what hardly
+   anyone needs (Advanced: Time server, decision 0035). Power button:
+   Sleep (default), Power off or Show menu.
+
+   **Diagnostics**, a page of System rather than a category (it is for
+   developers and for finding what's wrong, not for every day): three
+   switches (UI frame rate, system stats, error details), then a row for
+   each page, so it is never one long list:
+   Debug bridge (where it runs), Display (the TV, its mode, the sound it
+   declares; its Resolutions, every mode the TV offers, a page below
+   it), Signal (what the box sends and the TV takes), Hardware decoders
+   (VA-API, V4L2), Audio, Bluetooth, Batteries (when there are some) and
+   Services (init's, each restartable). Each row says the gist: the TV's
+   name, how many devices, how many services stopped.
 
 **Why.** Bluetooth is a transport, not a thing the viewer holds: a remote
 or controller is found under Remotes & devices however it connects, and
 Bluetooth headphones are an output under Sound. Keyboard layout was
 changed in one category and shown in another; HDMI-CEC sat in System
 while the CEC remote was in Input. Restarting services is maintenance,
-so it moved out of System, away from Restart and Power off, to the read-
-only pages it helps with. HDR, tone mapping and frame rate matching
+so it moved off System's own page, away from Restart and Power off, to
+Diagnostics' read-only pages it helps with. HDR, tone mapping and frame rate matching
 decide the signal sent to the TV, so they stay under Display rather than
 in a separate Playback category.
 

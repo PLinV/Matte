@@ -122,7 +122,7 @@ fn focus_stays_on_its_row_when_devices_appear() {
 fn the_time_server_is_in_systems_advanced_page() {
     // System's last row opens Advanced, with one row: focused, white.
     let keys = format!(
-        "net-demo left down down down down down right{}",
+        "net-demo left down down down down down down right{}",
         " down".repeat(12)
     );
     let p = render("advanced", &format!("{keys} ok"));
@@ -152,7 +152,7 @@ fn a_time_zone_is_chosen_by_region_and_city() {
     .unwrap();
     // System > Time zone (after Name, Version, Kernel, Uptime) > Europe
     // (after UTC, Asia) > Paris (after Berlin, London): System again.
-    let system = "net-demo left down down down down down right down down down down";
+    let system = "net-demo left down down down down down down right down down down down";
     render("zone", &format!("{system} ok down down ok down down ok"));
     let saved = std::fs::read_to_string(dir.join("data-zone/settings.toml")).unwrap();
     assert!(saved.contains("time_zone = \"Europe/Paris\""), "{saved}");
@@ -170,7 +170,7 @@ fn the_box_is_named_from_system() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
     // System > Name (its first row) > Kitchen TV (after Television, Living
     // room TV, Bedroom TV).
-    let system = "net-demo left down down down down down right";
+    let system = "net-demo left down down down down down down right";
     render("name", &format!("{system} ok down down down ok"));
     let saved = std::fs::read_to_string(dir.join("data-name/settings.toml")).unwrap();
     assert!(saved.contains("device_name = \"Kitchen TV\""), "{saved}");
@@ -215,10 +215,13 @@ fn refresh_rate_multiples_need_frame_rate_matching() {
 
 #[test]
 fn the_debug_bridge_switch() {
-    // Diagnostics, where bridged runs: OK on its switch turns it off.
+    // System > Diagnostics, where bridged runs (`settings:diagnostics`
+    // opens it): the bridge's page, where OK on the switch turns it off.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-render");
-    let diagnostics = "net-demo bridge-demo left down down down down down down down down right";
-    render("bridge", &format!("{diagnostics} down down down ok"));
+    render(
+        "bridge",
+        "net-demo bridge-demo open:settings:diagnostics down down down ok ok",
+    );
     let saved = std::fs::read_to_string(dir.join("data-bridge/settings.toml")).unwrap();
     assert!(saved.contains("debug_bridge = false"), "{saved}");
 }

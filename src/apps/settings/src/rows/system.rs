@@ -83,9 +83,11 @@ impl Settings {
         let r = rows.push(RowId::Poweroff, "Power off", "");
         r.kind = kind::ACTION;
         r.tone = tone::DANGER;
-        // Last: nobody needs it every day.
-        let r = rows.push(RowId::System(SystemPage::Advanced), "Advanced", "");
+        // Last: nobody needs them every day.
+        let r = rows.push(RowId::System(SystemPage::Diagnostics), "Diagnostics", "");
         r.header = "MORE".into();
+        r.description = "What the TV and the devices report, the services, the debug bridge".into();
+        let r = rows.push(RowId::System(SystemPage::Advanced), "Advanced", "");
         r.description = "Time server".into();
         rows.finish()
     }
@@ -362,7 +364,7 @@ impl Settings {
     pub(super) fn service_rows(&self, rows: &mut Rows) {
         match &self.init_services {
             Some(list) => {
-                for (n, svc) in list.iter().enumerate() {
+                for svc in list {
                     let (value, t) = match (svc.running, svc.restarts) {
                         (true, 0) => ("Running".to_string(), tone::SUCCESS),
                         (true, r) => (format!("Running · restarted {r}×"), tone::WARNING),
@@ -371,12 +373,11 @@ impl Settings {
                     let r = rows.push(RowId::RestartService(svc.name.clone()), &svc.name, value);
                     r.tone = t;
                     r.description = "OK restarts this service.".into();
-                    if n == 0 {
-                        r.header = "SERVICES".into();
-                    }
                 }
             }
-            None => rows.info("Services", "init isn't reachable").header = "SERVICES".into(),
+            None => {
+                rows.info("Services", "init isn't reachable");
+            }
         }
     }
 
@@ -398,7 +399,6 @@ impl Settings {
             }
         });
         let r = rows.push(RowId::DebugBridge, "Debug bridge", "");
-        r.header = "DEBUG BRIDGE".into();
         r.kind = kind::SWITCH;
         r.on = on;
         r.description = match (&b.error, b.listening, &typed) {

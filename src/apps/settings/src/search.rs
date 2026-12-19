@@ -2,8 +2,9 @@
 //! by its name, value, description or the page it is on, and OK on a
 //! result opens that page with focus on the row.
 //!
-//! The pages searched are every category's own and the pages one row
-//! away that hold settings (Display > Advanced, a device's settings...);
+//! The pages searched are every category's own and the pages of settings
+//! their rows open (Display > Advanced, a device's settings, System >
+//! Diagnostics and its pages...);
 //! lists to pick from (time zones, names, VPN fields) aren't.
 
 use super::*;
@@ -40,17 +41,25 @@ fn matches(words: &[String], text: &str) -> bool {
     words.iter().all(|w| text.contains(w.as_str()))
 }
 
-/// A row that opens a page of settings worth searching, from a
-/// category's own rows.
+/// A row that opens a page of settings worth searching.
 fn opens_page(id: &RowId) -> bool {
     matches!(
         id,
         RowId::DisplayAdvanced
             | RowId::AudioDevice(_)
             | RowId::BtDevice(_)
-            | RowId::System(SystemPage::Advanced | SystemPage::Updates)
+            | RowId::System(
+                SystemPage::Advanced
+                    | SystemPage::Updates
+                    | SystemPage::Diagnostics
+                    | SystemPage::Diag(_)
+            )
     )
 }
+
+/// How many pages deep search goes (System > Diagnostics > Display >
+/// Resolutions).
+const MAX_DEPTH: usize = 3;
 
 impl Settings {
     /// Title, rows and actions of the results page.
@@ -106,29 +115,36 @@ impl Settings {
         let (mut rows, mut hits) = (Vec::new(), Vec::new());
         if !words.is_empty() {
             for cat in 0..CAT_COUNT {
-                let (title, page, ids) = self.page_at(cat, &[]);
-                self.search_page(
-                    &words,
-                    cat,
-                    &[],
-                    &[&title],
-                    &page,
-                    &ids,
-                    &mut rows,
-                    &mut hits,
-                );
-                for opener in ids.iter().filter(|id| opens_page(id)) {
-                    let path = [opener.clone()];
-                    let (sub, page, ids) = self.page_at(cat, &path);
-                    let trail = [title.as_str(), sub.as_str()];
-                    self.search_page(
-                        &words, cat, &path, &trail, &page, &ids, &mut rows, &mut hits,
-                    );
-                }
+                self.search_tree(&words, cat, &mut vec![], &mut vec![], &mut rows, &mut hits);
             }
         }
         self.search.rows = rows;
         self.search.hits = hits;
+    }
+
+    /// The page `path` leads to in category `cat`, and the pages its rows
+    /// open, down to `MAX_DEPTH`.
+    fn search_tree(
+        &mut self,
+        words: &[String],
+        cat: usize,
+        path: &mut Vec<RowId>,
+        trail: &mut Vec<String>,
+        rows: &mut Vec<SettingRow>,
+        hits: &mut Vec<Hit>,
+    ) {
+        let (title, page, ids) = self.page_at(cat, path);
+        trail.push(title);
+        let names: Vec<&str> = trail.iter().map(String::as_str).collect();
+        self.search_page(words, cat, path, &names, &page, &ids, rows, hits);
+        if path.len() < MAX_DEPTH {
+            for opener in ids.into_iter().filter(opens_page) {
+                path.push(opener);
+                self.search_tree(words, cat, path, trail, rows, hits);
+                path.pop();
+            }
+        }
+        trail.pop();
     }
 
     /// The rows of page `trail` that match, under a header naming it.

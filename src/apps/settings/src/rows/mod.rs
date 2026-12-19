@@ -1,6 +1,7 @@
 //! The rows of every page, and what activating one does.
 
 mod devices;
+mod diagnostics;
 mod display;
 mod network;
 mod setup;
@@ -18,9 +19,8 @@ pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
     ("Remotes & devices", "remote"),
     ("Accessibility", "accessibility"),
     ("Apps", "grid"),
-    ("System", "info"),
     ("Storage", "storage"),
-    ("Diagnostics", "activity"),
+    ("System", "info"),
 ];
 
 /// What OK on a settings row does.
@@ -872,6 +872,8 @@ impl Settings {
                 Some(SystemPage::Region(r)) => r,
                 Some(SystemPage::Zones) => "Time zone".into(),
                 Some(SystemPage::Name) => "Name".into(),
+                Some(SystemPage::Diagnostics) => "Diagnostics".into(),
+                Some(SystemPage::Diag(p)) => p.title().into(),
                 _ => "Advanced".into(),
             },
             _ if matches!(cat, CAT_APPS | CAT_STORAGE) && self.app_sub_page().is_some() => self
@@ -945,43 +947,14 @@ impl Settings {
                 r.description = "Crossfades only: no scaling or sliding.".into();
                 rows.finish()
             }
-            CAT_DIAGNOSTICS => {
-                let display = self.display();
-                let mut rows = Rows::default();
-                let r = rows.push(RowId::ShowUiFps, "Show UI frame rate", "");
-                r.kind = kind::SWITCH;
-                r.on = self.store.get().show_ui_fps;
-                r.description = "Frames per second, on screen.".into();
-                let r = rows.push(RowId::ShowSystemStats, "Show system stats", "");
-                r.kind = kind::SWITCH;
-                r.on = self.store.get().show_system_stats;
-                r.description = "CPU, memory, load, temperature.".into();
-                let r = rows.push(RowId::ShowErrorDetails, "Show error details", "");
-                r.kind = kind::SWITCH;
-                r.on = self.store.get().show_error_details;
-                r.description = "Why something failed, in technical terms: for developers.".into();
-                self.bridge_rows(&mut rows);
-                let lines = crate::diagnostics::display_lines(display.as_deref())
-                    .into_iter()
-                    .chain(crate::diagnostics::decoder_lines(self.decoders.as_deref()))
-                    .chain(crate::diagnostics::audio_lines(self.audio.as_ref()))
-                    .chain(crate::diagnostics::bt_lines(self.bt.as_ref()))
-                    .chain(crate::diagnostics::battery_lines(&self.all_batteries()));
-                for l in lines {
-                    let r = rows.info(&l.label, l.value);
-                    r.header = l.header.into();
-                    r.description = l.description.into();
-                    r.tone = l.tone;
-                }
-                self.service_rows(&mut rows);
-                rows.finish()
-            }
             CAT_SYSTEM => match self.system_page() {
                 Some(SystemPage::Advanced) => self.advanced_rows(),
                 Some(SystemPage::Updates) => self.update_rows(),
                 Some(SystemPage::Zones) => self.zone_rows(None),
                 Some(SystemPage::Region(r)) => self.zone_rows(Some(&r)),
                 Some(SystemPage::Name) => self.name_rows(),
+                Some(SystemPage::Diagnostics) => self.diagnostics_rows(),
+                Some(SystemPage::Diag(p)) => self.diag_page_rows(p),
                 None => self.system_rows(),
             },
             CAT_APPS => match self.app_sub_page() {

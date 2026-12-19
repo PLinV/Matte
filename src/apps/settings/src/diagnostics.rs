@@ -85,12 +85,18 @@ pub fn modes_by_size(offered: &[Mode]) -> Vec<((u32, u32), Vec<Mode>)> {
     out
 }
 
+/// Without a display of Matte's own (a desktop window, a script).
+fn no_display() -> Vec<Line> {
+    let mut l = line("Display", "None");
+    l.description = "Matte doesn't own a display in this mode.".into();
+    vec![l]
+}
+
+/// Diagnostics > Display: the TV, the mode it runs, and the sound it
+/// declares; its signal and every resolution have pages of their own.
 pub fn display_lines(d: Option<&DisplayState>) -> Vec<Line> {
     let Some(d) = d else {
-        let mut l = line("Display", "None");
-        l.header = "DISPLAY".into();
-        l.description = "Matte doesn't own a display in this mode.".into();
-        return vec![l];
+        return no_display();
     };
     let e = d.edid.as_ref();
     let mut out = Vec::new();
@@ -102,7 +108,7 @@ pub fn display_lines(d: Option<&DisplayState>) -> Vec<Line> {
             e.and_then(|e| e.interface).unwrap_or("").to_string(),
         ]),
     );
-    l.header = format!("DISPLAY · {name}");
+    l.header = name.to_uppercase();
     l.description = if d.driver.is_empty() {
         String::new()
     } else {
@@ -153,37 +159,6 @@ pub fn display_lines(d: Option<&DisplayState>) -> Vec<Line> {
             ),
         ));
     }
-    let mut l = line("Output signal", "8-bit RGB · SDR");
-    l.description = match d.max_bpc {
-        Some((_, max)) => format!("The driver allows up to {max} bits per colour on this output."),
-        None => "The driver has no bit depth setting for this output.".into(),
-    };
-    out.push(l);
-
-    if let Some(e) = e {
-        out.extend(signal_lines(e, d));
-    }
-
-    // Every mode, one line per resolution.
-    for (i, ((w, h), modes)) in modes_by_size(&d.offered).into_iter().enumerate() {
-        let rates: Vec<String> = modes
-            .iter()
-            .map(|m| m.rate_label().trim_end_matches(" Hz").to_string())
-            .collect();
-        let mut l = line(&format!("{w} × {h}"), format!("{} rates", modes.len()));
-        if modes.len() == 1 {
-            l.value = "1 rate".into();
-        }
-        l.description = format!("{} Hz", rates.join(", "));
-        if d.native == Some((w, h)) {
-            l.label.push_str(" (native)");
-        }
-        if i == 0 {
-            l.header = format!("RESOLUTIONS · {} MODES", d.offered.len());
-        }
-        out.push(l);
-    }
-
     if let Some(cta) = e.and_then(|e| e.cta.as_ref()) {
         if !cta.audio.is_empty() || !cta.speakers.is_empty() {
             for (i, a) in cta.audio.iter().enumerate() {
@@ -212,6 +187,54 @@ pub fn display_lines(d: Option<&DisplayState>) -> Vec<Line> {
         }
     }
     out
+}
+
+/// Diagnostics > Signal: what the box sends, and what the TV takes.
+pub fn signal_page_lines(d: Option<&DisplayState>) -> Vec<Line> {
+    let Some(d) = d else {
+        return no_display();
+    };
+    let mut l = line("Output signal", "8-bit RGB · SDR");
+    l.description = match d.max_bpc {
+        Some((_, max)) => format!("The driver allows up to {max} bits per colour on this output."),
+        None => "The driver has no bit depth setting for this output.".into(),
+    };
+    let mut out = vec![l];
+    match &d.edid {
+        Some(e) => out.extend(signal_lines(e, d)),
+        None => {
+            let mut l = line("TV", "Unknown");
+            l.description = "The TV sent no EDID: what it takes isn't known.".into();
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// Diagnostics > Display > Resolutions: every mode, one line per
+/// resolution, largest first.
+pub fn resolution_lines(d: Option<&DisplayState>) -> Vec<Line> {
+    let Some(d) = d else {
+        return no_display();
+    };
+    modes_by_size(&d.offered)
+        .into_iter()
+        .map(|((w, h), modes)| {
+            let rates: Vec<String> = modes
+                .iter()
+                .map(|m| m.rate_label().trim_end_matches(" Hz").to_string())
+                .collect();
+            let mut l = line(&format!("{w} × {h}"), format!("{} rates", modes.len()));
+            if modes.len() == 1 {
+                l.value = "1 rate".into();
+            }
+            l.description = format!("{} Hz", rates.join(", "));
+            if d.native == Some((w, h)) {
+                l.label.push_str(" (native)");
+            }
+            l
+        })
+        .collect()
 }
 
 /// Who the TV is.
@@ -274,7 +297,7 @@ fn signal_lines(e: &Edid, d: &DisplayState) -> Vec<Line> {
             formats.join(" · ")
         },
     );
-    l.header = "SIGNAL".into();
+    l.header = "WHAT THE TV TAKES".into();
     let lum = |v: Option<f32>, what: &str| {
         v.map(|v| {
             format!(
@@ -438,14 +461,11 @@ fn signal_lines(e: &Edid, d: &DisplayState) -> Vec<Line> {
 pub fn audio_lines(status: Option<&AudioStatus>) -> Vec<Line> {
     let Some(st) = status else {
         let mut l = line("Audio", "Service not running");
-        l.header = "AUDIO".into();
         l.tone = 2;
         return vec![l];
     };
     if st.outputs.is_empty() {
-        let mut l = line("Audio devices", "None");
-        l.header = "AUDIO".into();
-        return vec![l];
+        return vec![line("Audio devices", "None")];
     }
     let mut out = Vec::new();
     for o in &st.outputs {
@@ -466,7 +486,7 @@ fn device_lines(o: &AudioOutput, active: bool) -> Vec<Line> {
         "Connection",
         join(&[connection, o.pcm.clone().unwrap_or_default()]),
     );
-    l.header = format!("AUDIO · {}", o.name);
+    l.header = o.name.to_uppercase();
     l.description = join(&[d.card.clone(), d.chip.clone().unwrap_or_default()]);
     out.push(l);
     out.push(line(
@@ -557,15 +577,15 @@ pub fn decoder_lines(devices: Option<&[crate::decoders::Device]>) -> Vec<Line> {
     };
     if devices.is_empty() {
         let mut l = line("Hardware decoders", "None");
-        l.header = "HARDWARE DECODERS".into();
         l.description = "Video decodes on the CPU.".into();
         return vec![l];
     }
     let mut out = Vec::new();
-    for (i, d) in devices.iter().enumerate() {
+    for d in devices {
         let mut l = line(d.api.label(), d.driver.clone());
-        if i == 0 {
-            l.header = "HARDWARE DECODERS".into();
+        // One section a device, where there are several.
+        if devices.len() > 1 {
+            l.header = d.node.clone();
         }
         l.description = format!(
             "{} · {}",
@@ -602,22 +622,15 @@ pub fn decoder_lines(devices: Option<&[crate::decoders::Device]>) -> Vec<Line> {
 }
 
 pub fn bt_lines(status: Option<&matte_ipc::BtStatus>) -> Vec<Line> {
-    let first = |mut l: Line| {
-        l.header = "BLUETOOTH".into();
-        l
-    };
     let Some(st) = status else {
-        let mut l = first(line("Bluetooth", "Service not running"));
+        let mut l = line("Bluetooth", "Service not running");
         l.tone = 2;
         return vec![l];
     };
     let Some(a) = &st.adapter else {
-        return vec![first(line("Adapter", "None"))];
+        return vec![line("Adapter", "None")];
     };
-    let mut out = vec![first(line(
-        "Adapter",
-        join(&[a.name.clone(), a.address.clone()]),
-    ))];
+    let mut out = vec![line("Adapter", join(&[a.name.clone(), a.address.clone()]))];
     out.push(line("Powered", yes_no(a.powered)));
     for d in &st.devices {
         let state = match (d.paired, d.connected) {
@@ -645,8 +658,7 @@ pub fn bt_lines(status: Option<&matte_ipc::BtStatus>) -> Vec<Line> {
 }
 
 pub fn battery_lines(list: &[matte_ipc::Battery]) -> Vec<Line> {
-    let mut out: Vec<Line> = list
-        .iter()
+    list.iter()
         .map(|b| {
             let level = b.level.map_or("Unknown".into(), |l| l.label());
             let mut l = line(&b.name, level);
@@ -661,11 +673,7 @@ pub fn battery_lines(list: &[matte_ipc::Battery]) -> Vec<Line> {
             ]);
             l
         })
-        .collect();
-    if let Some(l) = out.first_mut() {
-        l.header = "BATTERIES".into();
-    }
-    out
+        .collect()
 }
 
 #[cfg(test)]
@@ -703,7 +711,7 @@ mod tests {
         let none = decoder_lines(Some(&[]));
         assert_eq!(
             (none[0].header.as_str(), none[0].value.as_str()),
-            ("HARDWARE DECODERS", "None")
+            ("", "None")
         );
         let codec = |name: &str, detail: &str| Codec {
             name: name.into(),
@@ -730,9 +738,9 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                ("HARDWARE DECODERS", "VA-API", "Intel iHD driver"),
+                ("/dev/dri/renderD128", "VA-API", "Intel iHD driver"),
                 ("", "HEVC", "2 profiles"),
-                ("", "V4L2 stateless", "rpi-hevc-dec"),
+                ("/dev/video19", "V4L2 stateless", "rpi-hevc-dec"),
                 ("", "HEVC", "Up to 4096 × 2304"),
             ]
         );
@@ -765,7 +773,12 @@ mod tests {
             max_bpc: None,
             hdr_metadata: false,
         };
-        let lines = display_lines(Some(&d));
+        // The Display page, its Signal and its Resolutions.
+        let lines: Vec<Line> = display_lines(Some(&d))
+            .into_iter()
+            .chain(signal_page_lines(Some(&d)))
+            .chain(resolution_lines(Some(&d)))
+            .collect();
         let get = |label: &str| {
             lines
                 .iter()
@@ -781,6 +794,7 @@ mod tests {
         assert_eq!(get("HDMI"), "HDMI 2.x · TMDS 600 MHz");
         assert_eq!(get("E-AC-3"), "8 ch · Atmos");
         assert_eq!(get("1920 × 1080 (native)"), "2 rates");
-        assert_eq!(lines[0].header, "DISPLAY · Matte Test TV");
+        assert_eq!(lines[0].header, "MATTE TEST TV");
+        assert_eq!(resolution_lines(Some(&d)).len(), 1, "one line a resolution");
     }
 }

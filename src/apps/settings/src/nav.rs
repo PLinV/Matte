@@ -23,11 +23,12 @@ pub const CAT_DEVICES: usize = 3;
 pub const CAT_ACCESSIBILITY: usize = 4;
 /// Every app, and where it comes from.
 pub const CAT_APPS: usize = 5;
-pub const CAT_SYSTEM: usize = 6;
 /// How much is free, the apps by size and the drives plugged in.
-pub const CAT_STORAGE: usize = 7;
-pub const CAT_DIAGNOSTICS: usize = 8;
-pub const CAT_COUNT: usize = 9;
+pub const CAT_STORAGE: usize = 6;
+/// About, clock, power, and the pages hardly anyone opens (Advanced,
+/// Diagnostics).
+pub const CAT_SYSTEM: usize = 7;
+pub const CAT_COUNT: usize = 8;
 /// The search bar above the categories: its results in the detail pane
 /// (`settings_cat` past the categories, none of them current).
 pub const CAT_SEARCH: usize = CAT_COUNT;

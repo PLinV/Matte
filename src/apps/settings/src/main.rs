@@ -150,6 +150,29 @@ pub enum SystemPage {
     Zones,
     /// One region's cities.
     Region(String),
+    /// What the devices report, and the developers' switches.
+    Diagnostics,
+    /// One of Diagnostics' pages.
+    Diag(DiagPage),
+}
+
+/// A page of System > Diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagPage {
+    /// The debug bridge (decision 0065): its switch and the computers.
+    Bridge,
+    /// The TV: who it is, the mode it runs, the sound it declares.
+    Display,
+    /// Every mode the TV offers (under Display).
+    Resolutions,
+    /// What the box sends and what the TV takes.
+    Signal,
+    Decoders,
+    Audio,
+    Bluetooth,
+    Batteries,
+    /// init's services, each restartable.
+    Services,
 }
 
 /// What text asked from the system keyboard is for.
@@ -362,7 +385,7 @@ fn category_of(uri: &str) -> usize {
         "apps" => CAT_APPS,
         "storage" => CAT_STORAGE,
         "system" => CAT_SYSTEM,
-        "diagnostics" => CAT_DIAGNOSTICS,
+        "diagnostics" => CAT_SYSTEM,
         _ => CAT_DISPLAY,
     }
 }
@@ -483,6 +506,11 @@ impl Settings {
                 self.nav.setup = false;
                 let category = uri.as_deref().map_or(CAT_DISPLAY, category_of);
                 self.nav.open_settings(category);
+                // Diagnostics is a page of System.
+                if uri.as_deref() == Some("settings:diagnostics") {
+                    self.system_pages = vec![SystemPage::Diagnostics];
+                    self.nav.open_sub_page();
+                }
                 if category == CAT_STORAGE {
                     self.refresh_storage();
                 }

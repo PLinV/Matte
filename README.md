@@ -91,7 +91,7 @@ The UI is drawn by the GPU with OpenGL ES wherever it can, and by the CPU
 when it can't (no driver, EGL failing): `renderer` in
 [`policy/display-modes.toml`](policy/display-modes.toml) or
 `matte.renderer=software` on the kernel command line choose the CPU, and
-Settings > Diagnostics says which draws. The GPU paths have run in QEMU
+Settings > System > Diagnostics says which draws. The GPU paths have run in QEMU
 on an Intel Meteor Lake PC and on a Raspberry Pi 3; the AMD, Pi 4 and Pi 5
 ones haven't run on hardware yet. The `rpi3` board's GPU has OpenGL ES 2 only: it draws the
 UI and composes 8-bit video, and HDR is tone-mapped by the CPU.
