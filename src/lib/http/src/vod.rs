@@ -16,7 +16,7 @@
 //! the next one opened while it plays. One that can't be had is passed
 //! over, as null packets.
 
-use crate::hls::{choose, parse, Playlist, Segment};
+use crate::hls::{choose, parse, Fetched, Playlist, Segment};
 use crate::stream::{Cancel, Stream};
 use crate::{builder, with, Headers};
 use std::sync::mpsc;
@@ -44,6 +44,14 @@ struct Slot {
 }
 
 type Opening = mpsc::Receiver<Result<Stream, String>>;
+
+/// What an HLS address is.
+pub enum Opened {
+    Recording(Box<Vod>),
+    /// Not a recording this can read (a live channel, fragmented MP4,
+    /// encrypted segments): it plays as live then, from what was read.
+    Other(Fetched),
+}
 
 pub struct Vod {
     url: String,
@@ -109,30 +117,40 @@ fn plain(s: &Segment) -> bool {
 }
 
 impl Vod {
-    /// None if `url` isn't a recording this can read (a live channel,
-    /// fragmented MP4, encrypted segments): it plays as live then.
-    pub fn open(url: &str, headers: Headers, cancel: Cancel) -> Result<Option<Self>, String> {
+    pub fn open(url: &str, headers: Headers, cancel: Cancel) -> Result<Opened, String> {
         let agent = builder(Duration::from_secs(5))
             .timeout(Duration::from_secs(15))
             .build();
-        let (mut playlist, mut at) = fetch(&agent, url, &headers)?;
-        let mut bandwidth = 0;
-        if let Playlist::Master(variants) = &playlist {
-            let v = choose(variants).ok_or("the playlist offers no stream")?;
-            if v.separate_audio {
-                return Ok(None);
+        let first = fetch(&agent, url, &headers)?;
+        let (media, at, bandwidth, first) = match first {
+            (Playlist::Master(variants), master_at) => {
+                let v = choose(&variants).ok_or("the playlist offers no stream")?;
+                let first = (Playlist::Master(variants.clone()), master_at);
+                if v.separate_audio {
+                    return Ok(Opened::Other(Fetched { first, media: None }));
+                }
+                let (playlist, at) = fetch(&agent, &v.uri, &headers)?;
+                let Playlist::Media(media) = playlist else {
+                    return Err("a playlist of playlists, twice".into());
+                };
+                (media, at, v.bandwidth, Some((first, v.uri.clone())))
             }
-            bandwidth = v.bandwidth;
-            (playlist, at) = fetch(&agent, &v.uri, &headers)?;
-        }
-        let Playlist::Media(media) = playlist else {
-            return Err("a playlist of playlists, twice".into());
+            (Playlist::Media(media), at) => (media, at, 0, None),
         };
-        if !(media.ended || media.event) || media.segments.is_empty() {
-            return Ok(None);
-        }
-        if !media.segments.iter().all(plain) {
-            return Ok(None);
+        let recording = (media.ended || media.event)
+            && !media.segments.is_empty()
+            && media.segments.iter().all(plain);
+        if !recording {
+            return Ok(Opened::Other(match first {
+                Some((first, asked)) => Fetched {
+                    first,
+                    media: Some((asked, media)),
+                },
+                None => Fetched {
+                    first: (Playlist::Media(media), at),
+                    media: None,
+                },
+            }));
         }
         let segs = &media.segments;
         // The last segment's size, and the rate of a few spread over the
@@ -185,7 +203,7 @@ impl Vod {
             if v.growing { ", still growing" } else { "" },
             v.rate
         );
-        Ok(Some(v))
+        Ok(Opened::Recording(Box::new(v)))
     }
 
     /// Give `segs` (those past the last slot) their places.
@@ -420,6 +438,13 @@ mod tests {
         p
     }
 
+    fn recording(url: &str) -> Box<Vod> {
+        match Vod::open(url, vec![], Arc::new(|| false)).unwrap() {
+            Opened::Recording(v) => v,
+            Opened::Other(_) => panic!("{url}: not a recording"),
+        }
+    }
+
     fn read_all(v: &mut Vod) -> Vec<u8> {
         let mut all = Vec::new();
         let mut buf = vec![0u8; 700];
@@ -465,9 +490,7 @@ mod tests {
             }
         });
         let url = format!("{base}/master.m3u8");
-        let mut v = Vod::open(&url, vec![], Arc::new(|| false))
-            .unwrap()
-            .unwrap();
+        let mut v = recording(&url);
         assert_eq!(v.duration_us(), 10_000_000);
         // 8000 b/s and the segments' 1500 bytes a second are below the
         // least room given.
@@ -514,12 +537,55 @@ mod tests {
         for p in ["live", "aes"] {
             let url = format!("{base}/{p}.m3u8");
             assert!(
-                Vod::open(&url, vec![], Arc::new(|| false))
-                    .unwrap()
-                    .is_none(),
+                matches!(
+                    Vod::open(&url, vec![], Arc::new(|| false)).unwrap(),
+                    Opened::Other(_)
+                ),
                 "{p}"
             );
         }
+    }
+
+    #[test]
+    fn a_live_channel_plays_from_the_playlists_read_to_tell() {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let a = asked.clone();
+        let base = serve(move |path, _, _| {
+            a.lock().unwrap().push(path.to_string());
+            match path {
+                "/master.m3u8" => (
+                    200,
+                    b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000,RESOLUTION=640x360\nv.m3u8\n"
+                        .to_vec(),
+                ),
+                "/v.m3u8" => (
+                    200,
+                    b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n0.ts\n#EXTINF:2,\n1.ts\n"
+                        .to_vec(),
+                ),
+                _ => (200, vec![7; 188]),
+            }
+        });
+        let url = format!("{base}/master.m3u8");
+        let Opened::Other(read) = Vod::open(&url, vec![], Arc::new(|| false)).unwrap() else {
+            panic!("live, not a recording");
+        };
+        let mut s = crate::hls::Stream::open_read(
+            read,
+            vec![],
+            Arc::new(|| false),
+            crate::timeshift::Config::default(),
+        )
+        .unwrap();
+        let mut buf = [0u8; 188];
+        assert_eq!(s.read(&mut buf).unwrap(), 188);
+        let asked = asked.lock().unwrap();
+        let first_segment = asked.iter().position(|p| p.ends_with(".ts")).unwrap();
+        assert_eq!(
+            asked[..first_segment],
+            ["/master.m3u8", "/v.m3u8"],
+            "each playlist once before the first segment"
+        );
     }
 
     #[test]
@@ -542,9 +608,7 @@ mod tests {
             }
         });
         let url = format!("{base}/v.m3u8");
-        let mut v = Vod::open(&url, vec![], Arc::new(|| false))
-            .unwrap()
-            .unwrap();
+        let mut v = recording(&url);
         assert_eq!(v.duration_us(), 6_000_000, "as it was when opened");
         let p = packets(&read_all(&mut v));
         let mut order: Vec<u8> = p.iter().flatten().copied().collect();

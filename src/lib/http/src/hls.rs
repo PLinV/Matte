@@ -437,46 +437,56 @@ enum Stop {
     Gone(String),
 }
 
+/// GET `url` (a `range` of it), whole: (its bytes, where it ended up
+/// after redirects).
+fn get(
+    agent: &ureq::Agent,
+    headers: &Headers,
+    url: &str,
+    range: Option<(u64, u64)>,
+    limit: u64,
+) -> Result<(Vec<u8>, String), Stop> {
+    let mut req = with(agent.get(url), headers);
+    if let Some((len, off)) = range {
+        req = req.set(
+            "Range",
+            &format!("bytes={off}-{}", off + len.saturating_sub(1)),
+        );
+    }
+    let resp = match req.call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(401 | 403, _)) => {
+            return Err(Stop::Failed("the server refused access".into()))
+        }
+        Err(ureq::Error::Status(s @ (404 | 410), _)) => {
+            return Err(Stop::Gone(format!("the server answered {s}")))
+        }
+        Err(e) => return Err(Stop::Failed(crate::Error::from(e).to_string())),
+    };
+    let at = resp.get_url().to_string();
+    let mut out = Vec::new();
+    resp.into_reader()
+        .take(limit + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| Stop::Failed(e.to_string()))?;
+    if out.len() as u64 > limit {
+        return Err(Stop::Failed("the server sent too much".into()));
+    }
+    Ok((out, at))
+}
+
 impl Inner {
     fn closed(&self) -> bool {
         self.buf.is_closed()
     }
 
-    /// GET `url` (a `range` of it), whole: (its bytes, where it ended up
-    /// after redirects).
     fn get(
         &self,
         url: &str,
         range: Option<(u64, u64)>,
         limit: u64,
     ) -> Result<(Vec<u8>, String), Stop> {
-        let mut req = with(self.agent.get(url), &self.headers);
-        if let Some((len, off)) = range {
-            req = req.set(
-                "Range",
-                &format!("bytes={off}-{}", off + len.saturating_sub(1)),
-            );
-        }
-        let resp = match req.call() {
-            Ok(r) => r,
-            Err(ureq::Error::Status(401 | 403, _)) => {
-                return Err(Stop::Failed("the server refused access".into()))
-            }
-            Err(ureq::Error::Status(s @ (404 | 410), _)) => {
-                return Err(Stop::Gone(format!("the server answered {s}")))
-            }
-            Err(e) => return Err(Stop::Failed(crate::Error::from(e).to_string())),
-        };
-        let at = resp.get_url().to_string();
-        let mut out = Vec::new();
-        resp.into_reader()
-            .take(limit + 1)
-            .read_to_end(&mut out)
-            .map_err(|e| Stop::Failed(e.to_string()))?;
-        if out.len() as u64 > limit {
-            return Err(Stop::Failed("the server sent too much".into()));
-        }
-        Ok((out, at))
+        get(&self.agent, &self.headers, url, range, limit)
     }
 
     /// A segment's bytes, asked again when the network fails: a live one
@@ -544,8 +554,9 @@ impl Inner {
     /// Fetch the segments of the playlist at `url` for as long as there
     /// are some.
     /// `ladder`: the variants to move between (one for a media playlist),
-    /// reading the `at`th first.
-    fn run(&self, ladder: Vec<Variant>, mut at: usize) -> Result<(), Stop> {
+    /// reading the `at`th first, whose playlist may be read already.
+    fn run(&self, ladder: Vec<Variant>, mut at: usize, read: Option<Media>) -> Result<(), Stop> {
+        let mut read = read;
         let mut url = ladder[at].uri.clone();
         let bandwidths: Vec<u64> = ladder.iter().map(|v| v.bandwidth).collect();
         let mut rate = Rate::default();
@@ -559,7 +570,11 @@ impl Inner {
                 return Err(Stop::Closed);
             }
             let loaded_at = Instant::now();
-            let (media, _) = match self.media(&url) {
+            let loaded = match read.take() {
+                Some(m) => Ok((m, url.clone())),
+                None => self.media(&url),
+            };
+            let (media, _) = match loaded {
                 Ok(m) => {
                     failures = 0;
                     m
@@ -710,6 +725,22 @@ impl Inner {
     }
 }
 
+/// Playlists read already (by `vod::Vod::open`, finding it isn't a
+/// recording), not to be asked for again: the one at the address opened,
+/// where it ended up; and, if it is a master playlist, the media playlist
+/// of the variant `choose` picks, with the address it was asked at.
+pub struct Fetched {
+    pub first: (Playlist, String),
+    pub media: Option<(String, Media)>,
+}
+
+fn agent() -> ureq::Agent {
+    builder(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(10))
+        .timeout_write(Duration::from_secs(10))
+        .build()
+}
+
 impl Stream {
     /// Open the playlist at `url` (a master playlist: its variant chosen)
     /// and wait for the first segment.
@@ -719,31 +750,46 @@ impl Stream {
         cancel: crate::stream::Cancel,
         keep: Config,
     ) -> Result<Self, String> {
+        let (bytes, at) =
+            get(&agent(), &headers, url, None, PLAYLIST_LIMIT).map_err(|e| match e {
+                Stop::Failed(e) | Stop::Gone(e) => e,
+                Stop::Closed => "stopped".into(),
+            })?;
+        let base = url::Url::parse(&at).map_err(|e| e.to_string())?;
+        let first = (parse(&String::from_utf8_lossy(&bytes), &base)?, at);
+        Self::open_read(Fetched { first, media: None }, headers, cancel, keep)
+    }
+
+    /// Open from playlists read already, and wait for the first segment.
+    pub fn open_read(
+        read: Fetched,
+        headers: Headers,
+        cancel: crate::stream::Cancel,
+        keep: Config,
+    ) -> Result<Self, String> {
         let inner = Arc::new(Inner {
             headers,
-            agent: builder(Duration::from_secs(5))
-                .timeout_read(Duration::from_secs(10))
-                .timeout_write(Duration::from_secs(10))
-                .build(),
+            agent: agent(),
             buf: Arc::new(Buffer::new(keep)?),
         });
-        // The variant, from a master playlist.
-        let (bytes, at) = inner.get(url, None, PLAYLIST_LIMIT).map_err(|e| match e {
-            Stop::Failed(e) | Stop::Gone(e) => e,
-            Stop::Closed => "stopped".into(),
-        })?;
-        let base = url::Url::parse(&at).map_err(|e| e.to_string())?;
-        let (ladder, first) = match parse(&String::from_utf8_lossy(&bytes), &base)? {
-            Playlist::Media(_) => (
-                vec![Variant {
-                    uri: at,
-                    bandwidth: 0,
-                    resolution: None,
-                    codecs: String::new(),
-                    separate_audio: false,
-                }],
-                0,
-            ),
+        let Fetched {
+            first: (playlist, at),
+            mut media,
+        } = read;
+        let (ladder, first) = match playlist {
+            Playlist::Media(m) => {
+                media = Some((at.clone(), m));
+                (
+                    vec![Variant {
+                        uri: at,
+                        bandwidth: 0,
+                        resolution: None,
+                        codecs: String::new(),
+                        separate_audio: false,
+                    }],
+                    0,
+                )
+            }
             Playlist::Master(variants) => {
                 let v = choose(&variants).ok_or("the playlist offers no stream")?;
                 log::info!(
@@ -767,12 +813,15 @@ impl Stream {
                 (ladder, first)
             }
         };
+        let media = media
+            .filter(|(asked, _)| *asked == ladder[first].uri)
+            .map(|(_, m)| m);
         let s = Self { inner, cancel };
         let inner = s.inner.clone();
         std::thread::Builder::new()
             .name("hls".into())
             .spawn(move || {
-                let r = match inner.run(ladder, first) {
+                let r = match inner.run(ladder, first, media) {
                     Ok(()) => Ok(()),
                     Err(Stop::Closed) => return,
                     Err(Stop::Failed(e) | Stop::Gone(e)) => Err(e),

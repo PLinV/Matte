@@ -60,14 +60,21 @@ pub(super) fn answers_playlist(s: &mut Stream) -> Result<bool, String> {
 
 /// An HLS playlist's segments, as one stream (decision 0034), and the
 /// buffer they go into.
+/// `read`: its playlists, if they were read already.
 pub(super) fn open_hls(
     uri: &str,
+    read: Option<matte_http::hls::Fetched>,
     headers: &[(String, String)],
     closed: &Cancel,
     keep: timeshift::Config,
 ) -> Result<(Box<dyn matte_av::Source>, Arc<Timeshift>), String> {
     log::info!("live: HLS");
-    let stream = matte_http::hls::Stream::open(uri, headers.to_vec(), closed.clone(), keep)?;
+    let stream = match read {
+        Some(read) => {
+            matte_http::hls::Stream::open_read(read, headers.to_vec(), closed.clone(), keep)?
+        }
+        None => matte_http::hls::Stream::open(uri, headers.to_vec(), closed.clone(), keep)?,
+    };
     let ts = stream.timeshift();
     Ok((
         Box::new(RemoteHls {
@@ -520,16 +527,23 @@ impl Session {
         let mut media = match input {
             PlayerInput::Container { headers, .. } => {
                 let media = if remote {
-                    let vod = if matte_http::hls::is_playlist_url(uri) && !live {
-                        matte_http::vod::Vod::open(uri, headers.clone(), closed.clone())?
+                    use matte_http::vod::{Opened, Vod};
+                    let (vod, read) = if matte_http::hls::is_playlist_url(uri) && !live {
+                        match Vod::open(uri, headers.clone(), closed.clone())? {
+                            Opened::Recording(vod) => (Some(vod), None),
+                            Opened::Other(read) => (None, Some(read)),
+                        }
                     } else {
-                        None
+                        (None, None)
                     };
                     let source: Box<dyn matte_av::Source> = if let Some(vod) = vod {
-                        Box::new(RemoteVod { vod, error: None })
+                        Box::new(RemoteVod {
+                            vod: *vod,
+                            error: None,
+                        })
                     } else if matte_http::hls::is_playlist_url(uri) {
                         live = true;
-                        let (source, ts) = open_hls(uri, headers, &closed, kept)?;
+                        let (source, ts) = open_hls(uri, read, headers, &closed, kept)?;
                         timeshift = Some(ts);
                         source
                     } else if live {
@@ -538,7 +552,7 @@ impl Session {
                         if answers_playlist(&mut s)? {
                             // A playlist at an address that doesn't say so.
                             drop(s);
-                            let (source, ts) = open_hls(uri, headers, &closed, kept)?;
+                            let (source, ts) = open_hls(uri, None, headers, &closed, kept)?;
                             timeshift = Some(ts);
                             source
                         } else {
