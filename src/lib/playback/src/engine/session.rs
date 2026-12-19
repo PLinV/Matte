@@ -350,7 +350,9 @@ pub(super) fn describe(media: &Pipeline, uri: &str, live: bool) -> Description {
     let path = uri.strip_prefix("file://").unwrap_or(uri);
     let tracks = media.tracks();
     let i = media.info();
-    let duration_us = i.duration_us;
+    // A live stream in fragmented MP4 tells how long the channel has been
+    // on: no length all the same.
+    let duration_us = i.duration_us.filter(|_| !live);
     let title = i
         .title
         .clone()

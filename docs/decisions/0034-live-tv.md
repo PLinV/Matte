@@ -217,6 +217,12 @@ it open files or other hosts.
   less what was read ahead, and the channel plays on. Twitch mostly
   splices an ad when a channel is joined from twitch.tv's page, and lets
   the embedded player join without one.
+- **Fragmented MP4 without an index** (Twitch's segments have none): a
+  source without a size is demuxed ignoring indexes
+  (`AVFMT_FLAG_IGNIDX`), or FFmpeg reads the stream on to its end to
+  index its fragments before it opens, which a live stream never reaches.
+  The length FFmpeg gives it, how long the channel has been on, isn't
+  one: a live stream has none.
 
 ## Pausing live TV
 

@@ -564,6 +564,10 @@ static int io_alloc(const struct tav_io *io, AVFormatContext **fmt, AVIOContext 
     }
     (*fmt)->pb = *pb;
     (*fmt)->flags |= AVFMT_FLAG_CUSTOM_IO;
+    /* Without a size (live): a seekable fragmented MP4 is otherwise read
+     * to its end to index its fragments, which a live stream never has. */
+    if (io->seek(io->opaque, 0, TAV_SEEK_SIZE) < 0)
+        (*fmt)->flags |= AVFMT_FLAG_IGNIDX;
     /* What a server sends must never make a demuxer open something else
      * (a playlist naming local files). */
     (*fmt)->protocol_whitelist = av_strdup("none");

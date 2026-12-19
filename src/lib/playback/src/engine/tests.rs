@@ -1571,6 +1571,23 @@ fn a_live_hls_channel_plays_on_through_an_ad() {
         eprintln!("no ffmpeg CLI with libx264: skipped");
         return;
     }
+    // Nor do Twitch's segments index themselves: without a size, FFmpeg
+    // would read the live stream on to its end before opening it.
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_some_and(|x| x == "m4s") {
+            let b = std::fs::read(&path).unwrap();
+            let (mut at, mut kept) = (0, Vec::new());
+            while at + 8 <= b.len() {
+                let size = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+                if &b[at + 4..at + 8] != b"sidx" {
+                    kept.extend_from_slice(&b[at..at + size]);
+                }
+                at += size;
+            }
+            std::fs::write(&path, kept).unwrap();
+        }
+    }
     let segs = |name: &str, title: &str| -> Vec<String> {
         let text = std::fs::read_to_string(dir.join(name)).unwrap();
         let mut out = Vec::new();
@@ -1599,12 +1616,16 @@ fn a_live_hls_channel_plays_on_through_an_ad() {
     }
     std::fs::write(dir.join("all.m3u8"), all).unwrap();
     let url = serve_hls(&dir);
+    let opening = Instant::now();
     let s = Session::open(
         &matte_ipc::PlayerInput::live(url, vec![]),
         Arc::new(|| false),
         Arc::new(|_| {}),
     )
     .unwrap();
+    let opened = opening.elapsed();
+    assert!(opened < Duration::from_secs(3), "opened in {opened:?}");
+    assert_eq!(s.info.duration_ms, 0, "live: no length");
     let (s, showing) = start(s);
     // The ad is left out: the channel stands still at most for as long as
     // it lasts, then plays on.
