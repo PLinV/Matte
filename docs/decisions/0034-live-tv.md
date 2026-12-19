@@ -128,6 +128,17 @@ it open files or other hosts.
   2160 lines among those whose sound is in their segments. A variant whose
   sound is a rendition of its own (`EXT-X-MEDIA` with a URI) is chosen
   only when there is no other, and plays without sound for now.
+- **As the network allows.** That variant is read first. Segments that
+  come too slowly for it (the network giving less than 1.2 times its
+  bandwidth on average, or for the last one with less than 6 s left to
+  read) move the reader down at once, to the richest variant it gives
+  1.5 times; never to a variant without pictures (Twitch offers a
+  sound-only one). Four segments in a row
+  that came 1.8 times as fast as the next variant up move it up one step.
+  The new variant's playlist is read from the next segment's sequence
+  number on: the picture changes size there, the decoder following, with
+  no gap. Without it, a 1080p60 channel at 8 Mb/s on a connection that
+  gives a little more stops again and again.
 - **Live.** Joined three segments and 10 s from the end (from its start
   if it is shorter): close to live, with segments to spare. Three
   segments alone, as players often do, are 6 s on Twitch, too little to
@@ -328,8 +339,7 @@ comes back to the tabs. Under the bar, as Google TV's Live tab:
 
 ## Not yet
 
-DASH; HLS sound in renditions of their own, and choosing the variant
-from the network's speed; watching on from the preview without opening the
+DASH; HLS sound in renditions of their own; watching on from the preview without opening the
 channel again; keeping a channel from the tune (rewind before any pause);
 seeking in what is kept of fMP4 HLS; DVB tuners; reminders and recordings; programme
 pictures from XMLTV; parental ratings that lock a channel; numbers typed

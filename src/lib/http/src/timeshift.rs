@@ -576,6 +576,12 @@ impl Buffer {
         self.state.lock().unwrap().t_at(offset)
     }
 
+    /// How much the reader has still to read, on the time line (ms).
+    pub fn ahead_ms(&self) -> f64 {
+        let st = self.state.lock().unwrap();
+        (st.end_t - st.t_at(st.pos)).max(0.0)
+    }
+
     /// Where the reader is on the time line.
     pub fn t_at_reader(&self) -> f64 {
         let st = self.state.lock().unwrap();

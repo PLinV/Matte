@@ -12,9 +12,13 @@
 //! playlist with an end (a recording) is read from its start to its end,
 //! no faster than it is read. Seeking only moves within what is kept.
 //!
+//! From a master playlist, the best variant is read first, then a cheaper
+//! one as soon as segments come too slowly for it, and a richer one again
+//! once several have come fast enough (`Rate`). Variants are moved between
+//! by sequence number, from the next segment on.
+//!
 //! Not yet: sound in a rendition of its own (`EXT-X-MEDIA` with a URI:
-//! the variant then plays without it), SAMPLE-AES, choosing the variant
-//! from the network's speed.
+//! the variant then plays without it), SAMPLE-AES.
 
 use crate::timeshift::{Buffer, Config};
 use crate::{builder, with, Headers};
@@ -306,6 +310,108 @@ fn live_start(segs: &[Segment]) -> u64 {
     segs.first().map_or(0, |s| s.sequence)
 }
 
+/// Whether a variant has pictures: a video codec, or a size when its
+/// codecs aren't said. Twitch offers a sound-only one, never to move to.
+fn has_picture(v: &Variant) -> bool {
+    const VIDEO: [&str; 10] = [
+        "avc1", "avc3", "hvc1", "hev1", "vp09", "vp8", "av01", "mp4v", "dvh1", "dvhe",
+    ];
+    if v.codecs.is_empty() {
+        return v.resolution.is_some();
+    }
+    v.codecs
+        .split(',')
+        .any(|c| VIDEO.iter().any(|p| c.trim().starts_with(p)))
+}
+
+/// The variants the reader may move between as the network allows: those
+/// `choose` would pick from (up to 2160 lines, sound in the same place as
+/// the chosen one's, pictures if any has some), the cheapest first, one
+/// per bandwidth.
+pub fn ladder(variants: &[Variant]) -> Vec<Variant> {
+    let Some(chosen) = choose(variants) else {
+        return Vec::new();
+    };
+    let pictures = variants.iter().any(has_picture);
+    let mut out: Vec<Variant> = variants
+        .iter()
+        .filter(|v| v.resolution.is_none_or(|(_, h)| h <= MAX_HEIGHT))
+        .filter(|v| !pictures || has_picture(v))
+        .filter(|v| v.separate_audio == chosen.separate_audio && v.bandwidth > 0)
+        .cloned()
+        .collect();
+    out.sort_by_key(|v| v.bandwidth);
+    out.dedup_by_key(|v| v.bandwidth);
+    if out.is_empty() {
+        out.push(chosen.clone());
+    }
+    out
+}
+
+/// Which variant of a ladder to read next, from how fast segments come
+/// and how much is left to read. Down when segments came too slowly for
+/// the variant playing on average, or the last one did with little left
+/// to read; up one step only after several came fast enough for the next.
+#[derive(Debug, Default)]
+pub struct Rate {
+    /// b/s, averaged.
+    average: f64,
+    /// Segments in a row fast enough for the next variant up.
+    good: u32,
+}
+
+/// A variant is kept while the network gives this many times its bandwidth...
+const KEEP: f64 = 1.2;
+/// ...one is moved down to when it gives this many times...
+const DOWN_TO: f64 = 1.5;
+/// ...and moved up to after `UP_AFTER` segments at this many times.
+const UP_TO: f64 = 1.8;
+const UP_AFTER: u32 = 4;
+/// Less than this left to read (s), one slow segment is enough to move down.
+const LOW_AHEAD: f64 = 6.0;
+
+impl Rate {
+    /// A segment of `bytes` came in `secs`, with `ahead` seconds left to
+    /// read: the place in `ladder` (by bandwidth, cheapest first) to read
+    /// from now, `at` before.
+    pub fn next(
+        &mut self,
+        ladder: &[u64],
+        at: usize,
+        bytes: usize,
+        secs: f64,
+        ahead: f64,
+    ) -> usize {
+        // A small segment's time is mostly the request's: not a measure.
+        if ladder.len() < 2 || bytes < 64 << 10 {
+            return at;
+        }
+        let sample = bytes as f64 * 8.0 / secs.max(0.001);
+        self.average = if self.average == 0.0 {
+            sample
+        } else {
+            0.7 * self.average + 0.3 * sample
+        };
+        let low = sample.min(self.average);
+        let keep = ladder[at] as f64 * KEEP;
+        if self.average < keep || (sample < keep && ahead < LOW_AHEAD) {
+            self.good = 0;
+            let fits = ladder.iter().rposition(|b| *b as f64 * DOWN_TO <= low);
+            return fits.unwrap_or(0).min(at);
+        }
+        if at + 1 < ladder.len() && low >= ladder[at + 1] as f64 * UP_TO {
+            self.good += 1;
+            if self.good >= UP_AFTER {
+                self.good = 0;
+                return at + 1;
+            }
+        } else {
+            self.good = 0;
+        }
+        at
+    }
+}
+
 // ------------------------------------------------------------ reading ----
 
 struct Inner {
@@ -434,7 +540,12 @@ impl Inner {
 
     /// Fetch the segments of the playlist at `url` for as long as there
     /// are some.
-    fn run(&self, url: String) -> Result<(), Stop> {
+    /// `ladder`: the variants to move between (one for a media playlist),
+    /// reading the `at`th first.
+    fn run(&self, ladder: Vec<Variant>, mut at: usize) -> Result<(), Stop> {
+        let mut url = ladder[at].uri.clone();
+        let bandwidths: Vec<u64> = ladder.iter().map(|v| v.bandwidth).collect();
+        let mut rate = Rate::default();
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut next: Option<u64> = None;
         let mut last_map: Option<(String, Option<(u64, u64)>)> = None;
@@ -487,6 +598,7 @@ impl Inner {
                 self.buf.set_lag(lag * 1000.0);
             }
             let mut got_new = false;
+            let mut switched = false;
             for seg in segs.iter().filter(|s| s.sequence >= start) {
                 if seg.discontinuity && next.is_some() {
                     log::info!("hls: a discontinuity at segment {}", seg.sequence);
@@ -497,6 +609,7 @@ impl Inner {
                     self.push(&init, 0.0, media.ended)?;
                     last_map = seg.map.clone();
                 }
+                let fetch = Instant::now();
                 let bytes = match self.segment(seg, media.ended) {
                     Ok(b) => b,
                     Err(Stop::Failed(e) | Stop::Gone(e)) => {
@@ -543,10 +656,26 @@ impl Inner {
                         )))
                     }
                 };
+                let secs = fetch.elapsed().as_secs_f64();
                 self.push(&bytes, seg.duration, media.ended)?;
                 next = Some(seg.sequence + 1);
                 last_progress = Instant::now();
                 got_new = true;
+                let ahead = self.buf.ahead_ms() / 1000.0;
+                let then = rate.next(&bandwidths, at, bytes.len(), secs, ahead);
+                if then != at {
+                    log::info!(
+                        "hls: {} b/s from now on, {} b/s before ({} bytes in {secs:.2} s)",
+                        bandwidths[then],
+                        bandwidths[at],
+                        bytes.len()
+                    );
+                    at = then;
+                    url = ladder[at].uri.clone();
+                    // Its own playlist, from the same segment on.
+                    switched = true;
+                    break;
+                }
             }
             if next.is_none() {
                 next = Some(start);
@@ -556,6 +685,9 @@ impl Inner {
             }
             if last_progress.elapsed() > GIVE_UP {
                 return Err(Stop::Failed("the channel stopped sending".into()));
+            }
+            if switched {
+                continue;
             }
             // Reloaded once the last segment's time has passed since this
             // load began, half that when it had nothing new: waiting the
@@ -596,8 +728,17 @@ impl Stream {
             Stop::Closed => "stopped".into(),
         })?;
         let base = url::Url::parse(&at).map_err(|e| e.to_string())?;
-        let media_url = match parse(&String::from_utf8_lossy(&bytes), &base)? {
-            Playlist::Media(_) => at,
+        let (ladder, first) = match parse(&String::from_utf8_lossy(&bytes), &base)? {
+            Playlist::Media(_) => (
+                vec![Variant {
+                    uri: at,
+                    bandwidth: 0,
+                    resolution: None,
+                    codecs: String::new(),
+                    separate_audio: false,
+                }],
+                0,
+            ),
             Playlist::Master(variants) => {
                 let v = choose(&variants).ok_or("the playlist offers no stream")?;
                 log::info!(
@@ -613,7 +754,12 @@ impl Stream {
                         ""
                     }
                 );
-                v.uri.clone()
+                let ladder = ladder(&variants);
+                let first = ladder
+                    .iter()
+                    .position(|l| l.uri == v.uri)
+                    .unwrap_or(ladder.len() - 1);
+                (ladder, first)
             }
         };
         let s = Self { inner, cancel };
@@ -621,7 +767,7 @@ impl Stream {
         std::thread::Builder::new()
             .name("hls".into())
             .spawn(move || {
-                let r = match inner.run(media_url) {
+                let r = match inner.run(ladder, first) {
                     Ok(()) => Ok(()),
                     Err(Stop::Closed) => return,
                     Err(Stop::Failed(e) | Stop::Gone(e)) => Err(e),
@@ -1025,6 +1171,102 @@ mod tests {
         // Shorter than that: from its start.
         assert_eq!(live_start(&segs(4, 2.0)), 100);
         assert_eq!(live_start(&[]), 0);
+    }
+
+    #[test]
+    fn the_ladder_and_the_rate_move_between_variants() {
+        let v = |uri: &str, bandwidth, h, separate_audio| Variant {
+            uri: uri.into(),
+            bandwidth,
+            resolution: Some((h * 16 / 9, h)),
+            codecs: String::new(),
+            separate_audio,
+        };
+        let all = [
+            v("hd", 8_000_000, 1080, false),
+            v("sd", 1_500_000, 480, false),
+            v("8k", 80_000_000, 4320, false),
+            v("apart", 4_000_000, 720, true),
+            v("md", 4_000_000, 720, false),
+            Variant {
+                uri: "audio_only".into(),
+                bandwidth: 200_000,
+                resolution: None,
+                codecs: "mp4a.40.2".into(),
+                separate_audio: false,
+            },
+        ];
+        let l: Vec<String> = ladder(&all).into_iter().map(|v| v.uri).collect();
+        assert_eq!(l, ["sd", "md", "hd"]);
+        let bw = [1_500_000, 4_000_000, 8_000_000];
+        let seg = 2_000_000; // bytes: 16 Mb
+        let mut r = Rate::default();
+        // 16 Mb in 1 s: enough for hd.
+        assert_eq!(r.next(&bw, 2, seg, 1.0, 10.0), 2);
+        // One in 2.5 s (6.4 Mb/s) with plenty left to read: the average
+        // holds.
+        assert_eq!(r.next(&bw, 2, seg, 2.5, 10.0), 2);
+        // The same with little left: down to what it gives 1.5 times.
+        assert_eq!(r.next(&bw, 2, seg, 2.5, 3.0), 1);
+        // Slow on average: down whatever is left.
+        let mut r = Rate::default();
+        assert_eq!(r.next(&bw, 2, seg, 10.0, 30.0), 0);
+        assert_eq!(r.next(&bw, 0, seg, 20.0, 3.0), 0, "nothing below");
+        // Fast again: up one step, after four segments.
+        let mut r = Rate::default();
+        let ups: Vec<usize> = (0..4).map(|_| r.next(&bw, 0, seg, 0.5, 10.0)).collect();
+        assert_eq!(ups, [0, 0, 0, 1]);
+        // A small segment says nothing.
+        assert_eq!(Rate::default().next(&bw, 2, 1000, 10.0, 0.0), 2);
+    }
+
+    #[test]
+    fn a_slow_variant_is_left_for_a_cheaper_one() {
+        const SEG: usize = 200 << 10;
+        let base = serve(|path, _, _| {
+            let playlist = |dir: &str| {
+                let mut p =
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n".to_string();
+                for i in 0..6 {
+                    p.push_str(&format!("#EXTINF:1,\n{dir}/{i}.ts\n"));
+                }
+                p + "#EXT-X-ENDLIST\n"
+            };
+            match path {
+                "/master.m3u8" => (
+                    200,
+                    b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080\nhi.m3u8\n\
+                      #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=640x360\nlo.m3u8\n"
+                        .to_vec(),
+                ),
+                "/hi.m3u8" => (200, playlist("hi").into_bytes()),
+                "/lo.m3u8" => (200, playlist("lo").into_bytes()),
+                p if p.starts_with("/hi/") => {
+                    // 1.6 Mb in 0.4 s: 4 Mb/s, too slow for 8.
+                    std::thread::sleep(Duration::from_millis(400));
+                    (200, vec![9; SEG])
+                }
+                _ => (200, vec![1; SEG]),
+            }
+        });
+        let url = format!("{base}/master.m3u8");
+        let mut s = Stream::open(&url, vec![], Arc::new(|| false), Config::default()).unwrap();
+        let mut all = Vec::new();
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            match s.read(&mut buf).unwrap() {
+                0 => break,
+                n => all.extend_from_slice(&buf[..n]),
+            }
+        }
+        assert_eq!(all.len(), 6 * SEG, "each segment once, none missed");
+        let firsts: Vec<u8> = all.chunks(SEG).map(|c| c[0]).collect();
+        assert_eq!(firsts[0], 9, "the best first");
+        assert_eq!(firsts[1], 1, "then the cheaper one: {firsts:?}");
+        assert!(
+            all.chunks(SEG).all(|c| c.iter().all(|b| *b == c[0])),
+            "whole segments"
+        );
     }
 
     #[test]
