@@ -137,9 +137,11 @@ it open files or other hosts.
   picture stopping every few seconds.
   Segments are read in order, into the time-shift buffer, as they come.
   One that fails is
-  skipped (a live segment can expire between the playlist and the
-  request); segments that expired before they were read are skipped too,
-  and said. It fails after 30 s without a new byte.
+  asked again, a live one for as long as its own duration (it would
+  still play in time), one of a playlist that ends for 30 s; then, or at
+  once when the server no longer has it (404, 410), it is skipped (a live
+  segment can expire between the playlist and the request). Segments
+  that expired before they were read are skipped too, and said. It fails after 30 s without a new byte.
 - **A playlist that ends** (`EXT-X-ENDLIST`) is read from its start to its
   end, 32 MB ahead at most: it plays as a live channel does.
 - **What is in a segment.** MPEG-TS, or fragmented MP4 after its
