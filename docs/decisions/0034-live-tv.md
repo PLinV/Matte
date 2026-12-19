@@ -167,8 +167,22 @@ it open files or other hosts.
   into a 4 h Twitch recording plays in half a second). The last segment
   takes its exact size (HEAD), so that the file ends with pictures. A
   segment is read by range from where it is asked, the next one opened
-  halfway through it. One that grows is read on past its end as segments
-  come; its length is the one it had when opened. Other recordings
+  halfway through it. One the server no longer has at its address is
+  looked for in the playlist read again: Twitch renames the segments of a
+  passage whose sound it cuts (`123.ts` to `123-muted.ts`), and passing
+  over them would jump 10 s. One that grows is read again every three
+  target durations in the background, and when the reading reaches its
+  end; its length grows with it, in the progress the player tells (the
+  demuxer keeps the one it had when opened, which nothing else reads).
+  The variants of a master playlist whose segments line up (the same
+  numbers, durations within 0.1 s: Twitch's) are moved between as for a
+  live channel, segment by segment, from how fast the segment playing
+  came (the bytes over the time they took, `stream::Stream::fetched`)
+  when the next one is opened; how much is left to play isn't known
+  there, so the average alone decides. The places are sized for the best
+  variant: any of them fills one. When they don't line up, the best one
+  is read alone. A live channel's playlists, read to tell it isn't a
+  recording, aren't asked for again. Other recordings
   (fragmented MP4, encrypted, ranges of one file) are read from their
   start to their end, 32 MB ahead at most, as a live channel.
 - **What is in a segment.** MPEG-TS, or fragmented MP4 after its

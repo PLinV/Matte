@@ -1422,6 +1422,15 @@ fn a_custom_input_plays_and_changes_its_subtitles_without_a_seek() {
 
 /// Files of `dir` over HTTP, by range and HEAD as CDNs serve them.
 fn serve_files(dir: &std::path::Path) -> String {
+    serve_files_slowly(dir, None)
+}
+
+/// The same, the files under `slow.0` sent at `slow.1` b/s, counting
+/// the others asked for in `slow.2`.
+fn serve_files_slowly(
+    dir: &std::path::Path,
+    slow: Option<(&'static str, u64, Arc<AtomicU64>)>,
+) -> String {
     use std::io::{BufRead, BufReader, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", l.local_addr().unwrap());
@@ -1429,7 +1438,7 @@ fn serve_files(dir: &std::path::Path) -> String {
     std::thread::spawn(move || {
         for s in l.incoming() {
             let Ok(mut s) = s else { return };
-            let dir = dir.clone();
+            let (dir, slow) = (dir.clone(), slow.clone());
             std::thread::spawn(move || {
                 let (mut method, mut path, mut from) = (String::new(), String::new(), None);
                 for (i, line) in BufReader::new(s.try_clone().unwrap()).lines().enumerate() {
@@ -1469,6 +1478,14 @@ fn serve_files(dir: &std::path::Path) -> String {
                     part.len()
                 );
                 if method != "HEAD" {
+                    if let Some((prefix, bps, others)) = &slow {
+                        if path.starts_with(prefix) {
+                            let ms = part.len() as u64 * 8 * 1000 / bps;
+                            std::thread::sleep(Duration::from_millis(ms));
+                        } else if path.ends_with(".ts") {
+                            others.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
                     let _ = s.write_all(part);
                 }
             });
@@ -1525,6 +1542,69 @@ fn an_hls_recording_has_its_length_and_seeks() {
         assert!(p < at + 3000, "{p} ms after a seek to {at}");
         assert!(shown_over(&showing, 1000) >= 15, "plays from {at} ms");
     }
+    showing.stop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_hls_recording_comes_down_to_a_smaller_picture_and_plays_on() {
+    let dir = std::env::temp_dir().join(format!("matte-player-vod-abr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (v, size, rate) in [("hi", "640x480", "4M"), ("lo", "160x120", "150k")] {
+        std::fs::create_dir_all(dir.join(v)).unwrap();
+        let ok = std::process::Command::new("ffmpeg")
+            .current_dir(dir.join(v))
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=size={size}:rate=25:duration=20"))
+            .args(["-vf", "noise=alls=60:allf=t"])
+            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"])
+            // Key frames at the same times in both: segments that line up.
+            .args([
+                "-sc_threshold",
+                "0",
+                "-force_key_frames",
+                "expr:gte(t,n_forced*2)",
+            ])
+            .args([
+                "-b:v", rate, "-minrate", rate, "-maxrate", rate, "-bufsize", rate,
+            ])
+            .args(["-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod"])
+            .args(["-hls_segment_filename", "s%03d.ts", "index.m3u8"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no ffmpeg CLI with libx264: skipped");
+            return;
+        }
+    }
+    std::fs::write(
+        dir.join("master.m3u8"),
+        "#EXTM3U\n\
+         #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=640x480\nhi/index.m3u8\n\
+         #EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x120\nlo/index.m3u8\n",
+    )
+    .unwrap();
+    let lo_asked = Arc::new(AtomicU64::new(0));
+    // 3 Mb/s: less than 1.2 times the 4 Mb/s variant.
+    let base = serve_files_slowly(&dir, Some(("/hi/", 3_000_000, lo_asked.clone())));
+    let s = Session::open(
+        &matte_ipc::PlayerInput::container(format!("{base}/master.m3u8"), vec![]),
+        Arc::new(|| false),
+        Arc::new(|_| {}),
+    )
+    .unwrap();
+    assert!(!s.sh.live, "a recording");
+    assert_eq!(s.info.width, 640, "the best first");
+    let (s, showing) = start(s);
+    assert!(
+        wait(|| lo_asked.load(Ordering::Relaxed) > 0),
+        "the smaller variant read"
+    );
+    std::thread::sleep(Duration::from_millis(2000));
+    assert!(
+        shown_over(&showing, 2000) >= 30,
+        "plays on after the change"
+    );
     showing.stop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

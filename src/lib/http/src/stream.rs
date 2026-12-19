@@ -44,6 +44,11 @@ struct State {
     /// It reached the end of the file, or failed for good.
     done: Option<Result<(), String>>,
     closed: bool,
+    /// Bytes the current connection brought, from when it was opened to
+    /// when the file was read to its end (`fetched`).
+    received: u64,
+    opened: Option<Instant>,
+    finished: Option<Instant>,
 }
 
 impl State {
@@ -132,6 +137,19 @@ impl Stream {
         self.inner.state.lock().unwrap().len
     }
 
+    /// How fast the file comes: the bytes read from it since it was opened
+    /// (or sought out of what was buffered), and the time they took, to
+    /// its end or until now.
+    pub fn fetched(&self) -> (u64, Duration) {
+        let st = self.inner.state.lock().unwrap();
+        let took = match (st.opened, st.finished) {
+            (Some(a), Some(b)) => b.duration_since(a),
+            (Some(a), None) => a.elapsed(),
+            _ => Duration::ZERO,
+        };
+        (st.received, took)
+    }
+
     /// A live stream's time-shift buffer.
     pub fn timeshift(&self) -> Option<Arc<Buffer>> {
         self.inner.live.clone()
@@ -204,6 +222,9 @@ impl Stream {
         st.pos = pos;
         st.done = None;
         st.generation += 1;
+        st.received = 0;
+        st.opened = Some(Instant::now());
+        st.finished = None;
         let (inner, generation) = (self.inner.clone(), st.generation);
         // Not joined: one left behind by a seek or a close stops by itself
         // at its next byte, or when the connection times out.
@@ -293,6 +314,9 @@ impl Inner {
             if st.generation == generation {
                 if let Some(b) = &self.live {
                     b.finish(done.clone());
+                }
+                if done.is_ok() {
+                    st.finished = Some(Instant::now());
                 }
                 st.done = Some(done);
             }
@@ -387,6 +411,7 @@ impl Inner {
             // A server that sends more than it said is cut there.
             let room = st.len.map_or(n as u64, |l| l.saturating_sub(st.end()));
             st.buf.extend(&chunk[..n.min(room as usize)]);
+            st.received += n.min(room as usize) as u64;
             self.cv.notify_all();
             if n as u64 >= room && st.len.is_some() {
                 return Stop::End;
@@ -498,6 +523,10 @@ mod tests {
         assert_eq!(s.size(), Some(3_000_000));
         assert!(read_n(&mut s, 4_000_000) == d);
         assert_eq!(s.read(&mut [0; 10]).unwrap(), 0);
+        let (bytes, took) = s.fetched();
+        assert_eq!(bytes, 3_000_000, "what came, and how fast");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(s.fetched().1, took, "until its end, not after");
         // Past the end is the end, not an error.
         s.seek(5_000_000);
         assert_eq!(s.read(&mut [0; 10]).unwrap(), 0);

@@ -13,13 +13,23 @@
 //! the file ends with pictures.
 //!
 //! A segment is read by range from where it is asked (`stream::Stream`),
-//! the next one opened while it plays. One that can't be had is passed
-//! over, as null packets.
+//! the next one opened while it plays. One that can't be had at its
+//! address is looked for in the playlist again (Twitch renames a passage
+//! whose sound it cuts), else passed over, as null packets.
+//!
+//! The variants of a master playlist whose segments line up (the same
+//! numbers, of the same durations: Twitch's) are moved between as the
+//! network allows (`hls::Rate`), segment by segment: the places are sized
+//! for the best one, so any of them fills a place.
+//!
+//! A growing playlist is read again now and then, and when the reading
+//! reaches its end: the length told to the player grows with it.
 
-use crate::hls::{choose, parse, Fetched, Playlist, Segment};
+use crate::hls::{choose, ladder, parse, Fetched, Media, Playlist, Rate, Segment, Variant};
 use crate::stream::{Cancel, Stream};
 use crate::{builder, with, Headers};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 const PLAYLIST_LIMIT: u64 = 4 << 20;
@@ -34,16 +44,26 @@ const MIN_RATE: f64 = 64.0 * 1024.0;
 const SAMPLES: usize = 5;
 /// A growing playlist with nothing new for this long is taken as ended.
 const GIVE_UP: Duration = Duration::from_secs(60);
+/// A growing playlist is read again this many target durations after it
+/// last was.
+const REFRESH: f64 = 3.0;
+/// The same segment in two variants is this close in duration (s), or
+/// they don't line up.
+const SAME_DURATION: f64 = 0.1;
 
 struct Slot {
-    uri: String,
+    /// Its address in each variant.
+    uris: Vec<String>,
     sequence: u64,
     start: u64,
-    /// Its size, once known; 0 when it couldn't be had.
+    /// Its size in the variant it was last opened in, once known; 0 when
+    /// it couldn't be had.
     size: Option<u64>,
+    variant: usize,
 }
 
 type Opening = mpsc::Receiver<Result<Stream, String>>;
+type Loading = mpsc::Receiver<Result<Vec<Media>, String>>;
 
 /// What an HLS address is.
 pub enum Opened {
@@ -54,7 +74,12 @@ pub enum Opened {
 }
 
 pub struct Vod {
-    url: String,
+    /// The variants read from, the cheapest first: one, unless their
+    /// segments line up.
+    variants: Vec<Variant>,
+    /// The one read now.
+    at: usize,
+    abr: Rate,
     headers: Headers,
     cancel: Cancel,
     /// Bytes a second of time.
@@ -66,12 +91,22 @@ pub struct Vod {
     last_size: u64,
     target_duration: f64,
     growing: bool,
-    duration_us: i64,
+    /// Its length (µs), shared with the player while it grows.
+    duration_us: Arc<AtomicI64>,
     pos: u64,
     /// The segment being read, and its stream.
     current: Option<(usize, Stream)>,
-    /// The next one, being opened.
-    next: Option<(usize, Opening)>,
+    /// The next one, being opened, and in which variant.
+    next: Option<(usize, usize, Opening)>,
+    /// A growing playlist being read again, and when it last was.
+    loading: Option<Loading>,
+    loaded: Instant,
+}
+
+fn agent() -> ureq::Agent {
+    builder(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()
 }
 
 /// `uri` and its answer, as `Playlist`.
@@ -83,6 +118,53 @@ fn fetch(agent: &ureq::Agent, url: &str, headers: &Headers) -> Result<(Playlist,
     let bytes = crate::read(r, PLAYLIST_LIMIT).map_err(|e| e.to_string())?;
     let base = url::Url::parse(&at).map_err(|e| e.to_string())?;
     Ok((parse(&String::from_utf8_lossy(&bytes), &base)?, at))
+}
+
+/// The media playlists at `urls`, asked together.
+fn load(urls: &[String], headers: &Headers) -> Result<Vec<Media>, String> {
+    let agent = agent();
+    std::thread::scope(|scope| {
+        let asked: Vec<_> = urls
+            .iter()
+            .map(|u| {
+                let (agent, headers) = (&agent, headers);
+                scope.spawn(move || fetch(agent, u, headers))
+            })
+            .collect();
+        asked
+            .into_iter()
+            .map(|h| match h.join() {
+                Ok(Ok((Playlist::Media(m), _))) => Ok(m),
+                Ok(Ok(_)) => Err("a playlist of playlists, twice".to_string()),
+                Ok(Err(e)) => Err(e),
+                Err(_) => Err("a playlist couldn't be read".to_string()),
+            })
+            .collect()
+    })
+}
+
+/// Segment `sequence` of a playlist.
+fn by_sequence(m: &Media, sequence: u64) -> Option<&Segment> {
+    let first = m.segments.first()?.sequence;
+    let i = usize::try_from(sequence.checked_sub(first)?).ok()?;
+    m.segments
+        .get(i)
+        .filter(|s| s.sequence == sequence)
+        .or_else(|| m.segments.iter().find(|s| s.sequence == sequence))
+}
+
+/// Whether the variants' playlists line up: the same segments, of the
+/// same durations, in the clear; as far as each goes when they grow.
+fn line_up(medias: &[Media]) -> bool {
+    let first = &medias[0];
+    medias[1..].iter().all(|m| {
+        (m.segments.len() == first.segments.len() || !(m.ended && first.ended))
+            && m.segments.iter().zip(&first.segments).all(|(a, b)| {
+                a.sequence == b.sequence
+                    && (a.duration - b.duration).abs() < SAME_DURATION
+                    && plain(a)
+            })
+    })
 }
 
 /// A file's length: HEAD, or else the first byte by range.
@@ -118,14 +200,15 @@ fn plain(s: &Segment) -> bool {
 
 impl Vod {
     pub fn open(url: &str, headers: Headers, cancel: Cancel) -> Result<Opened, String> {
-        let agent = builder(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
-            .build();
+        let agent = agent();
         let first = fetch(&agent, url, &headers)?;
-        let (media, at, bandwidth, first) = match first {
+        let (media, at, offered, first) = match first {
             (Playlist::Master(variants), master_at) => {
-                let v = choose(&variants).ok_or("the playlist offers no stream")?;
-                let first = (Playlist::Master(variants.clone()), master_at);
+                let v = choose(&variants)
+                    .ok_or("the playlist offers no stream")?
+                    .clone();
+                let offered = ladder(&variants);
+                let first = (Playlist::Master(variants), master_at);
                 if v.separate_audio {
                     return Ok(Opened::Other(Fetched { first, media: None }));
                 }
@@ -133,29 +216,71 @@ impl Vod {
                 let Playlist::Media(media) = playlist else {
                     return Err("a playlist of playlists, twice".into());
                 };
-                (media, at, v.bandwidth, Some((first, v.uri.clone())))
+                (media, at, Some((offered, v)), Some(first))
             }
-            (Playlist::Media(media), at) => (media, at, 0, None),
+            (Playlist::Media(media), at) => (media, at, None, None),
         };
         let recording = (media.ended || media.event)
             && !media.segments.is_empty()
             && media.segments.iter().all(plain);
         if !recording {
-            return Ok(Opened::Other(match first {
-                Some((first, asked)) => Fetched {
+            return Ok(Opened::Other(match (first, offered) {
+                (Some(first), Some((_, v))) => Fetched {
                     first,
-                    media: Some((asked, media)),
+                    media: Some((v.uri, media)),
                 },
-                None => Fetched {
+                _ => Fetched {
                     first: (Playlist::Media(media), at),
                     media: None,
                 },
             }));
         }
-        let segs = &media.segments;
+        let only = |v: Option<&Variant>| Variant {
+            uri: at.clone(),
+            bandwidth: v.map_or(0, |v| v.bandwidth),
+            resolution: v.and_then(|v| v.resolution),
+            codecs: v.map(|v| v.codecs.clone()).unwrap_or_default(),
+            separate_audio: false,
+        };
+        let (mut variants, mut medias) = (vec![only(None)], vec![media.clone()]);
+        if let Some((offered, chosen)) = offered {
+            (variants, medias) = (vec![only(Some(&chosen))], vec![media.clone()]);
+            let others: Vec<String> = offered
+                .iter()
+                .filter(|v| v.uri != chosen.uri)
+                .map(|v| v.uri.clone())
+                .collect();
+            if !others.is_empty() {
+                match load(&others, &headers) {
+                    Ok(theirs) => {
+                        let mut theirs = theirs.into_iter();
+                        let all: Vec<Media> = offered
+                            .iter()
+                            .map(|v| match v.uri == chosen.uri {
+                                true => media.clone(),
+                                false => theirs.next().unwrap_or_default(),
+                            })
+                            .collect();
+                        if line_up(&all) {
+                            (variants, medias) = (offered, all);
+                        } else {
+                            log::info!("hls: the variants' segments don't line up: one read");
+                        }
+                    }
+                    Err(e) => log::info!("hls: the other variants: {e}; one read"),
+                }
+            }
+        }
+        let best = variants
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, v)| v.bandwidth)
+            .map_or(0, |(i, _)| i);
+        let segs = &medias[best].segments;
         // The last segment's size, and the rate of a few spread over the
         // recording (its first minutes are often a still picture, of few
-        // bytes), asked together.
+        // bytes), asked together: of the best variant, which sizes the
+        // places.
         let samples: Vec<&Segment> = (0..SAMPLES)
             .map(|k| &segs[k * (segs.len() - 1) / (SAMPLES - 1)])
             .collect();
@@ -173,10 +298,12 @@ impl Vod {
             .filter(|(s, _)| s.duration > 0.0)
             .filter_map(|(s, n)| Some((*n)? as f64 / s.duration))
             .fold(0.0, f64::max);
-        let rate = (bandwidth as f64 / 8.0).max(measured) * ROOM;
+        let rate = (variants[best].bandwidth as f64 / 8.0).max(measured) * ROOM;
         let rate = rate.max(MIN_RATE);
         let mut v = Self {
-            url: at,
+            at: best,
+            variants,
+            abr: Rate::default(),
             headers,
             cancel,
             rate,
@@ -185,41 +312,101 @@ impl Vod {
             last_size: 0,
             target_duration: media.target_duration.max(1.0),
             growing: !media.ended,
-            duration_us: 0,
+            duration_us: Arc::new(AtomicI64::new(0)),
             pos: 0,
             current: None,
             next: None,
+            loading: None,
+            loaded: Instant::now(),
         };
-        v.append(segs);
-        if let Some(n) = last_size {
+        v.append(&medias);
+        if let Some(n) = last_size.filter(|_| v.slots.len() == segs.len()) {
             v.last_size = n;
-            v.slots.last_mut().unwrap().size = Some(n);
+            let last = v.slots.last_mut().unwrap();
+            last.size = Some(n);
+            last.variant = best;
         }
-        v.duration_us = (v.end_t * 1e6) as i64;
         log::info!(
-            "hls: a recording of {} segments, {:.0} s{}; {:.0} bytes a second of room",
+            "hls: a recording of {} segments, {:.0} s{}, in {} variant{}; {:.0} bytes a second of room",
             v.slots.len(),
             v.end_t,
             if v.growing { ", still growing" } else { "" },
+            v.variants.len(),
+            if v.variants.len() > 1 { "s" } else { "" },
             v.rate
         );
         Ok(Opened::Recording(Box::new(v)))
     }
 
-    /// Give `segs` (those past the last slot) their places.
-    fn append(&mut self, segs: &[Segment]) {
+    /// Give the segments past the last slot that every variant has their
+    /// places. False if one can't take a place: the recording stops there.
+    fn append(&mut self, medias: &[Media]) -> bool {
         let after = self.slots.last().map(|s| s.sequence);
-        for s in segs.iter().filter(|s| after.is_none_or(|a| s.sequence > a)) {
+        let best = self.at.min(medias.len() - 1);
+        for s in medias[best]
+            .segments
+            .iter()
+            .filter(|s| after.is_none_or(|a| s.sequence > a))
+        {
+            let found: Option<Vec<&Segment>> =
+                medias.iter().map(|m| by_sequence(m, s.sequence)).collect();
+            // Not in every variant yet.
+            let Some(found) = found else { break };
+            if !found.iter().all(|f| plain(f)) {
+                return false;
+            }
             self.slots.push(Slot {
-                uri: s.uri.clone(),
+                uris: found.iter().map(|f| f.uri.clone()).collect(),
                 sequence: s.sequence,
                 start: self.offset_at(self.end_t),
                 size: None,
+                variant: self.at,
             });
             self.end_t += s.duration.max(0.0);
         }
         // Until its size is known, the last takes a whole place too.
         self.last_size = self.offset_at(self.end_t) - self.slots.last().map_or(0, |s| s.start);
+        self.duration_us
+            .store((self.end_t * 1e6) as i64, Ordering::Relaxed);
+        true
+    }
+
+    /// What the playlists say now: segments with a new address (asked
+    /// there from now on), segments added, the end. Whether there are
+    /// new segments.
+    fn take(&mut self, medias: Vec<Media>) -> bool {
+        let first = self.slots.first().map_or(0, |s| s.sequence);
+        for (v, m) in medias.iter().enumerate() {
+            for seg in &m.segments {
+                let Some(slot) = usize::try_from(seg.sequence.wrapping_sub(first))
+                    .ok()
+                    .and_then(|i| self.slots.get_mut(i))
+                    .filter(|s| s.sequence == seg.sequence)
+                else {
+                    continue;
+                };
+                if let Some(uri) = slot.uris.get_mut(v).filter(|u| **u != seg.uri) {
+                    *uri = seg.uri.clone();
+                    if slot.variant == v {
+                        slot.size = None;
+                    }
+                }
+            }
+        }
+        let before = self.slots.len();
+        if !self.append(&medias) {
+            self.growing = false;
+        }
+        let new = self.slots.len() > before;
+        if !new && medias.iter().all(|m| m.ended) {
+            self.growing = false;
+        }
+        self.loaded = Instant::now();
+        new
+    }
+
+    fn urls(&self) -> Vec<String> {
+        self.variants.iter().map(|v| v.uri.clone()).collect()
     }
 
     fn offset_at(&self, t: f64) -> u64 {
@@ -227,7 +414,12 @@ impl Vod {
     }
 
     pub fn duration_us(&self) -> i64 {
-        self.duration_us
+        self.duration_us.load(Ordering::Relaxed)
+    }
+
+    /// Its length (µs) as it grows, for whoever shows it.
+    pub fn duration(&self) -> Arc<AtomicI64> {
+        self.duration_us.clone()
     }
 
     pub fn size(&self) -> u64 {
@@ -258,10 +450,10 @@ impl Vod {
             .saturating_sub(1)
     }
 
-    fn open_later(&self, i: usize) -> Opening {
+    fn open_later(&self, i: usize, v: usize) -> Opening {
         let (tx, rx) = mpsc::channel();
         let (uri, headers, cancel) = (
-            self.slots[i].uri.clone(),
+            self.slots[i].uris[v].clone(),
             self.headers.clone(),
             self.cancel.clone(),
         );
@@ -273,18 +465,45 @@ impl Vod {
         rx
     }
 
+    /// Whether segment `i` has another address in variant `v` now.
+    fn moved(&mut self, i: usize, v: usize) -> bool {
+        let was = self.slots[i].uris[v].clone();
+        match load(&self.urls(), &self.headers) {
+            Ok(m) => {
+                self.take(m);
+                self.slots[i].uris[v] != was
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Slot `i`'s stream, read from `rel`; None if the segment can't be had.
     fn stream(&mut self, i: usize, rel: u64) -> Option<&mut Stream> {
         if self.current.as_ref().is_none_or(|(c, _)| *c != i) {
             self.current = None;
-            let opened = match self.next.take() {
-                Some((n, rx)) if n == i => rx.recv().unwrap_or_else(|e| Err(e.to_string())),
-                _ => Stream::open_at(
-                    &self.slots[i].uri,
-                    self.headers.clone(),
-                    self.cancel.clone(),
-                    rel,
-                ),
+            let (v, opened) = match self.next.take() {
+                Some((n, v, rx)) if n == i => (v, rx.recv().unwrap_or_else(|e| Err(e.to_string()))),
+                _ => {
+                    let v = self.at;
+                    let uri = &self.slots[i].uris[v];
+                    let s = Stream::open_at(uri, self.headers.clone(), self.cancel.clone(), rel);
+                    (v, s)
+                }
+            };
+            if self.slots[i].variant != v {
+                self.slots[i].variant = v;
+                self.slots[i].size = None;
+            }
+            let opened = match opened {
+                Err(e) if self.moved(i, v) => {
+                    log::info!(
+                        "hls: segment {} has moved ({e}): read at its new address",
+                        self.slots[i].sequence
+                    );
+                    let uri = &self.slots[i].uris[v];
+                    Stream::open_at(uri, self.headers.clone(), self.cancel.clone(), rel)
+                }
+                o => o,
             };
             match opened {
                 Ok(s) => self.current = Some((i, s)),
@@ -306,32 +525,86 @@ impl Vod {
         self.current.as_mut().map(|(_, s)| s)
     }
 
+    /// The variant to read the next segment in, from how fast the current
+    /// one came.
+    fn measure(&mut self) {
+        let Some((_, s)) = &self.current else {
+            return;
+        };
+        if self.variants.len() < 2 {
+            return;
+        }
+        let (bytes, took) = s.fetched();
+        let bandwidths: Vec<u64> = self.variants.iter().map(|v| v.bandwidth).collect();
+        let secs = took.as_secs_f64();
+        // How much is left to play isn't known here: the average decides.
+        let then = self
+            .abr
+            .next(&bandwidths, self.at, bytes as usize, secs, f64::INFINITY);
+        if then != self.at {
+            log::info!(
+                "hls: {} b/s from now on, {} b/s before ({bytes} bytes in {secs:.2} s)",
+                bandwidths[then],
+                bandwidths[self.at]
+            );
+            self.at = then;
+        }
+    }
+
+    /// A growing playlist: read again in the background once in a while,
+    /// what it says taken when it comes.
+    fn refresh(&mut self) {
+        if !self.growing {
+            return;
+        }
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok(r) => {
+                    self.loading = None;
+                    match r {
+                        Ok(m) => {
+                            self.take(m);
+                        }
+                        Err(e) => {
+                            log::info!("hls: reading the playlist again: {e}");
+                            self.loaded = Instant::now();
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.loading = None,
+            }
+            return;
+        }
+        if self.loaded.elapsed().as_secs_f64() < self.target_duration * REFRESH {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (urls, headers) = (self.urls(), self.headers.clone());
+        if std::thread::Builder::new()
+            .name("hls-playlist".into())
+            .spawn(move || {
+                let _ = tx.send(load(&urls, &headers));
+            })
+            .is_ok()
+        {
+            self.loading = Some(rx);
+        }
+    }
+
     /// Wait for a growing playlist to have more; false once it has ended.
     fn grow(&mut self) -> Result<bool, String> {
-        let agent = builder(Duration::from_secs(5))
-            .timeout(Duration::from_secs(15))
-            .build();
+        self.loading = None;
         let since = Instant::now();
         while since.elapsed() < GIVE_UP {
             if (self.cancel)() {
                 return Err("stopped".into());
             }
-            if let Ok((Playlist::Media(m), _)) = fetch(&agent, &self.url, &self.headers) {
-                let last_seq = self.slots.last().map(|s| s.sequence);
-                let new: Vec<Segment> = m
-                    .segments
-                    .into_iter()
-                    .filter(|s| last_seq.is_none_or(|l| s.sequence > l))
-                    .collect();
-                if !new.iter().all(plain) {
-                    return Ok(false);
-                }
-                if !new.is_empty() {
-                    self.append(&new);
+            if let Ok(m) = load(&self.urls(), &self.headers) {
+                if self.take(m) {
                     return Ok(true);
                 }
-                if m.ended {
-                    self.growing = false;
+                if !self.growing {
                     return Ok(false);
                 }
             }
@@ -349,6 +622,7 @@ impl Vod {
 
     /// Read at the current position: 0 at the end.
     pub fn read(&mut self, out: &mut [u8]) -> Result<usize, String> {
+        self.refresh();
         loop {
             if (self.cancel)() {
                 return Err("stopped".into());
@@ -402,13 +676,15 @@ impl Vod {
                 );
             }
             self.pos += n as u64;
-            // Halfway through, the next one is opened.
+            // Halfway through, the next one is opened, in the variant the
+            // network allows.
             let half = self.slots[i].size.map_or(len, |n| n.min(len)) / 2;
             if rel + n as u64 >= half
                 && i + 1 < self.slots.len()
-                && self.next.as_ref().is_none_or(|(k, _)| *k != i + 1)
+                && self.next.as_ref().is_none_or(|(k, _, _)| *k != i + 1)
             {
-                self.next = Some((i + 1, self.open_later(i + 1)));
+                self.measure();
+                self.next = Some((i + 1, self.at, self.open_later(i + 1, self.at)));
             }
             return Ok(n);
         }
@@ -610,10 +886,137 @@ mod tests {
         let url = format!("{base}/v.m3u8");
         let mut v = recording(&url);
         assert_eq!(v.duration_us(), 6_000_000, "as it was when opened");
+        let told = v.duration();
         let p = packets(&read_all(&mut v));
         let mut order: Vec<u8> = p.iter().flatten().copied().collect();
         order.dedup();
         assert_eq!(order, [1, 2, 3, 4], "the segment added read too");
         assert!(loads.load(Ordering::SeqCst) >= 3);
+        assert_eq!(told.load(Ordering::Relaxed), 8_000_000, "its length grew");
+    }
+
+    #[test]
+    fn a_growing_recording_is_read_again_while_it_plays() {
+        let loads = Arc::new(AtomicU64::new(0));
+        let l = loads.clone();
+        let base = serve(move |path, _, _| match path {
+            "/v.m3u8" => {
+                let k = l.fetch_add(1, Ordering::SeqCst);
+                let mut p =
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-PLAYLIST-TYPE:EVENT\n".to_string();
+                for n in 0..3 + k.min(1) {
+                    p.push_str(&format!("#EXTINF:1,\n{n}.ts\n"));
+                }
+                (200, p.into_bytes())
+            }
+            _ => (200, vec![1; 188]),
+        });
+        let mut v = recording(&format!("{base}/v.m3u8"));
+        let told = v.duration();
+        assert_eq!(told.load(Ordering::Relaxed), 3_000_000);
+        let mut buf = [0u8; 188];
+        v.read(&mut buf).unwrap();
+        // Read again after three target durations, in the background: its
+        // answer is taken by a read that follows.
+        std::thread::sleep(Duration::from_millis(3100));
+        v.read(&mut buf).unwrap();
+        assert!(
+            wait(|| {
+                v.read(&mut buf).unwrap();
+                told.load(Ordering::Relaxed) == 4_000_000
+            }),
+            "its length grew before its end was read"
+        );
+    }
+
+    /// `f`, until it is true or 3 s have passed.
+    fn wait(mut f: impl FnMut() -> bool) -> bool {
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(3) {
+            if f() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_segment_renamed_while_it_plays_is_read_at_its_new_address() {
+        let loads = Arc::new(AtomicU64::new(0));
+        let l = loads.clone();
+        let base = serve(move |path, _, _| match path {
+            "/v.m3u8" => {
+                // Its sound cut after it was opened: Twitch's "-muted".
+                let renamed = l.fetch_add(1, Ordering::SeqCst) > 0;
+                let p = playlist(4, true);
+                let p = if renamed {
+                    p.replace("2.ts", "2-muted.ts")
+                } else {
+                    p
+                };
+                (200, p.into_bytes())
+            }
+            "/2.ts" => (404, Vec::new()),
+            p => {
+                let n: u64 = p
+                    .trim_start_matches('/')
+                    .trim_end_matches(".ts")
+                    .trim_end_matches("-muted")
+                    .parse()
+                    .unwrap();
+                (200, vec![n as u8 + 1; len(n)])
+            }
+        });
+        let mut v = recording(&format!("{base}/v.m3u8"));
+        let mut order: Vec<u8> = packets(&read_all(&mut v)).into_iter().flatten().collect();
+        order.dedup();
+        assert_eq!(order, [1, 2, 3, 4], "segment 2 read, not passed over");
+    }
+
+    #[test]
+    fn a_recording_comes_down_to_a_cheaper_variant_when_the_network_is_slow() {
+        let base = serve(|path, range, _| {
+            let variant = |p: &str| {
+                let mut s = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n".to_string();
+                for n in 0..5 {
+                    s.push_str(&format!("#EXTINF:2,\n{p}{n}.ts\n"));
+                }
+                s.push_str("#EXT-X-ENDLIST\n");
+                s.into_bytes()
+            };
+            match path {
+                "/master.m3u8" => (
+                    200,
+                    b"#EXTM3U\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360\nhi.m3u8\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90\nlo.m3u8\n"
+                        .to_vec(),
+                ),
+                "/hi.m3u8" => (200, variant("hi")),
+                "/lo.m3u8" => (200, variant("lo")),
+                p => {
+                    let n: u8 = p[3..].trim_end_matches(".ts").parse().unwrap();
+                    if p.starts_with("/hi") {
+                        // 100 kB in a second: 800 kb/s, for 1 Mb/s.
+                        if range.is_some_and(|(_, end)| end.is_none()) {
+                            std::thread::sleep(Duration::from_millis(1000));
+                        }
+                        (200, vec![n + 1; 532 * 188])
+                    } else {
+                        (200, vec![n + 101; 10 * 188])
+                    }
+                }
+            }
+        });
+        let mut v = recording(&format!("{base}/master.m3u8"));
+        assert_eq!(v.variants.len(), 2);
+        let mut order: Vec<u8> = packets(&read_all(&mut v)).into_iter().flatten().collect();
+        order.dedup();
+        assert_eq!(
+            order,
+            [1, 102, 103, 104, 105],
+            "the best first, then the cheaper one"
+        );
     }
 }
