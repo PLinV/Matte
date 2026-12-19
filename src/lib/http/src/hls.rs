@@ -5,7 +5,7 @@
 //! initialisation section). FFmpeg reads them as it reads any stream, with
 //! no network of its own (decision 0024).
 //!
-//! A live playlist is joined three segments from its end, and reloaded
+//! A live playlist is joined three segments and 10 s from its end, and reloaded
 //! once its last segment's duration has passed since the load began; its
 //! segments go into a time-shift
 //! buffer (`timeshift`), on a time line made of their durations. A
@@ -30,8 +30,11 @@ const AHEAD: u64 = 32 << 20;
 const PLAYLIST_LIMIT: u64 = 4 << 20;
 /// A segment larger than this is refused.
 const SEGMENT_LIMIT: u64 = 64 << 20;
-/// A live playlist is joined this many segments from its end.
+/// A live playlist is joined at least this many segments from its end...
 const LIVE_EDGE: usize = 3;
+/// ...and at least this long: three of Twitch's 2 s segments leave too
+/// little to ride out one slow download.
+const LIVE_AHEAD: f64 = 10.0;
 /// It fails after this long without a new byte.
 const GIVE_UP: Duration = Duration::from_secs(30);
 /// Variants taller than this aren't chosen when others are offered.
@@ -290,6 +293,19 @@ pub fn choose(variants: &[Variant]) -> Option<&Variant> {
         .or_else(|| variants.iter().max_by_key(|v| v.bandwidth))
 }
 
+/// Where a live playlist is joined: `LIVE_EDGE` segments and `LIVE_AHEAD`
+/// seconds from its end, or its start if it is shorter.
+fn live_start(segs: &[Segment]) -> u64 {
+    let mut ahead = 0.0;
+    for (n, seg) in segs.iter().rev().enumerate() {
+        ahead += seg.duration;
+        if n + 1 >= LIVE_EDGE && ahead >= LIVE_AHEAD {
+            return seg.sequence;
+        }
+    }
+    segs.first().map_or(0, |s| s.sequence)
+}
+
 // ------------------------------------------------------------ reading ----
 
 struct Inner {
@@ -448,9 +464,7 @@ impl Inner {
             let start = match (next, first, last) {
                 // Joined: near the live edge, or at the start of a
                 // playlist that ends.
-                (None, Some(f), Some(l)) if !media.ended => {
-                    f.max(l.saturating_sub(LIVE_EDGE as u64 - 1))
-                }
+                (None, Some(_), Some(_)) if !media.ended => live_start(segs),
                 (None, Some(f), _) => f,
                 // Fallen behind: the segments missed are gone.
                 (Some(n), Some(f), _) if n < f => {
@@ -818,9 +832,9 @@ mod tests {
         let url = serve_live(ranged.clone());
         let headers = vec![("X-Key".to_string(), "k".to_string())];
         let mut s = Stream::open(&url, headers, Arc::new(|| false), Config::default()).unwrap();
-        // 20 segments' worth: the first is three from the end (the
-        // playlist is 6..=10 when joined: it starts at 8, a little later
-        // if the test is slow), then
+        // 20 segments' worth: the playlist (6..=10 when joined) is
+        // shorter than LIVE_AHEAD, so it starts at its first, 6 (a little
+        // later if the test is slow), then
         // they follow in order, the odd ones decrypted, as they are
         // published (about five seconds).
         let mut got = vec![0u8; 20 * 10_000];
@@ -831,7 +845,7 @@ mod tests {
         let first = (0u64..40)
             .find(|n| got[..10_000] == segment(*n)[..])
             .expect("a whole segment first");
-        assert!((8..=10).contains(&first), "joined at {first}");
+        assert!((6..=8).contains(&first), "joined at {first}");
         for (k, chunk) in got.chunks(10_000).enumerate() {
             assert!(
                 chunk == &segment(first + k as u64)[..],
@@ -850,8 +864,8 @@ mod tests {
         let mut s = Stream::open(&url, headers, Arc::new(|| false), Config::default()).unwrap();
         let ts = s.timeshift();
         ts.arm();
-        // Joined three segments of 0.25 s from the end.
-        assert!((ts.lag() - 750.0).abs() < 1.0, "{}", ts.lag());
+        // Joined at the first of its five segments of 0.25 s.
+        assert!((ts.lag() - 1250.0).abs() < 1.0, "{}", ts.lag());
         // Nobody reads for two seconds: the segments still come.
         std::thread::sleep(Duration::from_secs(2));
         let w = ts.window();
@@ -987,6 +1001,30 @@ mod tests {
             }
         });
         base
+    }
+
+    #[test]
+    fn a_live_playlist_is_joined_three_segments_and_ten_seconds_from_its_end() {
+        let segs = |n: u64, d: f64| -> Vec<Segment> {
+            (0..n)
+                .map(|i| Segment {
+                    uri: format!("http://h/{i}.ts"),
+                    sequence: 100 + i,
+                    duration: d,
+                    range: None,
+                    key: None,
+                    map: None,
+                    discontinuity: false,
+                })
+                .collect()
+        };
+        // Twitch: 2 s segments, fifteen of them; five make 10 s.
+        assert_eq!(live_start(&segs(15, 2.0)), 110);
+        // Long segments: three, whatever their length.
+        assert_eq!(live_start(&segs(10, 6.0)), 107);
+        // Shorter than that: from its start.
+        assert_eq!(live_start(&segs(4, 2.0)), 100);
+        assert_eq!(live_start(&[]), 0);
     }
 
     #[test]

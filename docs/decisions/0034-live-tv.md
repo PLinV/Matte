@@ -128,8 +128,10 @@ it open files or other hosts.
   2160 lines among those whose sound is in their segments. A variant whose
   sound is a rendition of its own (`EXT-X-MEDIA` with a URI) is chosen
   only when there is no other, and plays without sound for now.
-- **Live.** Joined three segments from the end, as players do: close to
-  live, with segments to spare. The playlist is reloaded once its last
+- **Live.** Joined three segments and 10 s from the end (from its start
+  if it is shorter): close to live, with segments to spare. Three
+  segments alone, as players often do, are 6 s on Twitch, too little to
+  ride out one slow download. The playlist is reloaded once its last
   segment's duration has passed since the previous load began (half of it
   when nothing was new). Not its target duration, nor counted from when
   the segments were fetched: Twitch announces 6 s for segments of 2 s,
@@ -189,8 +191,8 @@ with the channel: zapping, Back and Home let it go.
   follows from its timestamps since the first picture (they run on, on a
   channel); where they jump, from where the demuxer reads.
 - **Live** is as far behind the newest part as a channel plays when
-  tuned: the 2 s pre-roll of an MPEG-TS stream, the three segments an HLS
-  playlist is joined from. A seek within a second of it is a seek to it.
+  tuned: the 2 s pre-roll of an MPEG-TS stream, the three segments and 10 s an
+  HLS playlist is joined from. A seek within a second of it is a seek to it.
 - **Paused longer than what is kept**, the oldest part goes past the
   reader: on Play, it plays from 10 s after the oldest part kept (or a
   quarter of what is kept) and says so.
