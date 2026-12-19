@@ -65,6 +65,10 @@ pub(super) struct LiveView {
     /// Bumped whenever what is kept changes: the Live tab and apps read it
     /// again.
     pub(super) revision: u64,
+    /// Each provider's number of channels, as read at `revision`: the
+    /// apps' list is compared at every sync, which mustn't read every
+    /// lineup from the disk each time.
+    channel_counts: std::cell::RefCell<(u64, HashMap<String, usize>)>,
     /// Provider runs started without a screen, for `calls`.
     pub(super) background: Vec<Running>,
     calls: Vec<Call>,
@@ -84,6 +88,7 @@ impl Default for LiveView {
         Self {
             store: matte_live::Store::open_default(),
             revision: 1,
+            channel_counts: Default::default(),
             background: Vec::new(),
             calls: Vec::new(),
             next_call: 0,
@@ -194,7 +199,14 @@ impl Shell {
     }
 
     pub(super) fn live_channels_of(&self, id: &str) -> usize {
-        self.live.store.lineup(id).map_or(0, |l| l.channels.len())
+        let mut cache = self.live.channel_counts.borrow_mut();
+        if cache.0 != self.live.revision {
+            *cache = (self.live.revision, HashMap::new());
+        }
+        *cache
+            .1
+            .entry(id.to_string())
+            .or_insert_with(|| self.live.store.lineup(id).map_or(0, |l| l.channels.len()))
     }
 
     /// What a provider publishes.
@@ -1081,6 +1093,7 @@ impl Shell {
             ];
             let _ = self.live.store.publish_guide(p, &c.id, guide, now);
         }
+        self.live.revision += 1;
         channels
     }
 
