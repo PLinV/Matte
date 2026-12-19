@@ -29,6 +29,9 @@ const PACKET: u64 = 188;
 const ROOM: f64 = 3.0;
 /// ...and at least this many bytes a second.
 const MIN_RATE: f64 = 64.0 * 1024.0;
+/// Segments whose sizes are asked for at the start, spread over it, the
+/// last among them.
+const SAMPLES: usize = 5;
 /// A growing playlist with nothing new for this long is taken as ended.
 const GIVE_UP: Duration = Duration::from_secs(60);
 
@@ -132,16 +135,25 @@ impl Vod {
             return Ok(None);
         }
         let segs = &media.segments;
-        let last = segs.last().unwrap();
-        let last_size = length(&agent, &last.uri, &headers);
-        // Without a bandwidth, the first and last segments say.
-        let measured = [segs.first().unwrap(), last]
+        // The last segment's size, and the rate of a few spread over the
+        // recording (its first minutes are often a still picture, of few
+        // bytes), asked together.
+        let samples: Vec<&Segment> = (0..SAMPLES)
+            .map(|k| &segs[k * (segs.len() - 1) / (SAMPLES - 1)])
+            .collect();
+        let sizes: Vec<Option<u64>> = std::thread::scope(|scope| {
+            let asked: Vec<_> = samples
+                .iter()
+                .map(|s| scope.spawn(|| length(&agent, &s.uri, &headers)))
+                .collect();
+            asked.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        let last_size = *sizes.last().unwrap();
+        let measured = samples
             .iter()
-            .zip([None, last_size])
-            .filter_map(|(s, known)| {
-                let n = known.or_else(|| length(&agent, &s.uri, &headers))?;
-                (s.duration > 0.0).then(|| n as f64 / s.duration)
-            })
+            .zip(&sizes)
+            .filter(|(s, _)| s.duration > 0.0)
+            .filter_map(|(s, n)| Some((*n)? as f64 / s.duration))
             .fold(0.0, f64::max);
         let rate = (bandwidth as f64 / 8.0).max(measured) * ROOM;
         let rate = rate.max(MIN_RATE);
