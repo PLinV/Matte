@@ -1528,3 +1528,144 @@ fn an_hls_recording_has_its_length_and_seeks() {
     showing.stop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A live channel in two variants, `hi/` and `lo/` of `dir` (ffmpeg's
+/// segments, a second each, published one a second in a window of five):
+/// `hi`'s segments come at `hi_bps`, as on a network too slow for them.
+/// Counts the `lo` segments asked for.
+fn serve_two_variants(dir: &std::path::Path, hi_bps: u64, lo_asked: Arc<AtomicU64>) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let segs = |v: &str| -> Vec<(String, String)> {
+        let text = std::fs::read_to_string(dir.join(v).join("all.m3u8")).unwrap();
+        let mut out = Vec::new();
+        let mut inf = String::new();
+        for l in text.lines() {
+            if l.starts_with("#EXTINF") {
+                inf = l.to_string();
+            } else if !l.starts_with('#') && !l.is_empty() {
+                out.push((inf.clone(), l.to_string()));
+            }
+        }
+        out
+    };
+    let (hi, lo) = (segs("hi"), segs("lo"));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/live/master.m3u8", l.local_addr().unwrap());
+    let t0 = Instant::now();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let (dir, hi, lo, lo_asked) = (dir.clone(), hi.clone(), lo.clone(), lo_asked.clone());
+            std::thread::spawn(move || {
+                let mut path = String::new();
+                for (i, line) in BufReader::new(s.try_clone().unwrap()).lines().enumerate() {
+                    let Ok(line) = line else { return };
+                    if line.is_empty() {
+                        break;
+                    }
+                    if i == 0 {
+                        path = line.split(' ').nth(1).unwrap_or("").to_string();
+                    }
+                }
+                let out = (t0.elapsed().as_secs() as usize + 4).min(hi.len());
+                let first = out.saturating_sub(5);
+                let playlist = |segs: &[(String, String)]| {
+                    let mut p = format!(
+                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+                    );
+                    for (inf, f) in &segs[first..out] {
+                        p.push_str(&format!("{inf}\n{f}\n"));
+                    }
+                    p.into_bytes()
+                };
+                let body: Vec<u8> = match path.as_str() {
+                    "/live/master.m3u8" => b"#EXTM3U\n\
+                        #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=640x480\nhi/index.m3u8\n\
+                        #EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x120\nlo/index.m3u8\n"
+                        .to_vec(),
+                    "/live/hi/index.m3u8" => playlist(&hi),
+                    "/live/lo/index.m3u8" => playlist(&lo),
+                    other => {
+                        let rel = other.trim_start_matches("/live/");
+                        if rel.starts_with("lo/") {
+                            lo_asked.fetch_add(1, Ordering::Relaxed);
+                        }
+                        match std::fs::read(dir.join(rel)) {
+                            Ok(b) => {
+                                if rel.starts_with("hi/") {
+                                    let ms = b.len() as u64 * 8 * 1000 / hi_bps;
+                                    std::thread::sleep(Duration::from_millis(ms));
+                                }
+                                b
+                            }
+                            Err(_) => {
+                                let _ =
+                                    s.write_all(b"HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n");
+                                return;
+                            }
+                        }
+                    }
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(&body);
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn a_live_hls_channel_comes_down_to_a_smaller_picture_and_plays_on() {
+    let dir = std::env::temp_dir().join(format!("matte-player-abr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (v, size, rate) in [("hi", "640x480", "4M"), ("lo", "160x120", "150k")] {
+        std::fs::create_dir_all(dir.join(v)).unwrap();
+        let ok = std::process::Command::new("ffmpeg")
+            .current_dir(dir.join(v))
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=size={size}:rate=25:duration=20"))
+            // Noise, so that the picture takes the bit rate asked.
+            .args(["-vf", "noise=alls=60:allf=t"])
+            .args(["-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"])
+            .args([
+                "-b:v", rate, "-minrate", rate, "-maxrate", rate, "-bufsize", rate,
+            ])
+            .args(["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"])
+            .args(["-hls_segment_filename", "s%03d.ts", "all.m3u8"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("no ffmpeg CLI with libx264: skipped");
+            return;
+        }
+    }
+    let lo_asked = Arc::new(AtomicU64::new(0));
+    // 3 Mb/s: less than 1.2 times the 4 Mb/s variant.
+    let url = serve_two_variants(&dir, 3_000_000, lo_asked.clone());
+    let s = Session::open(
+        &matte_ipc::PlayerInput::live(url, vec![]),
+        Arc::new(|| false),
+        Arc::new(|_| {}),
+    )
+    .unwrap();
+    assert_eq!(s.info.width, 640, "the best first");
+    let (s, showing) = start(s);
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(
+        lo_asked.load(Ordering::Relaxed) > 0,
+        "the smaller variant read"
+    );
+    // Past the change of size: it plays on.
+    std::thread::sleep(Duration::from_millis(3000));
+    assert!(
+        shown_over(&showing, 2000) >= 30,
+        "plays on after the change"
+    );
+    showing.stop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
