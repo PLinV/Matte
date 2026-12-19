@@ -29,6 +29,7 @@ fn input(m: &am::Manifest) -> Input<'_> {
         foreground: true,
         device_name: "Living room TV",
         hostname: "living-room-tv",
+        fonts: Some("/usr/share/matte/fonts".into()),
     }
 }
 
@@ -56,6 +57,7 @@ fn golden_specs() {
     let m = manifest("", "aarch64");
     let mut i = input(&m);
     i.foreground = false;
+    i.fonts = None;
     golden("plain-aarch64-background", &spec::generate(&i));
 }
 
@@ -214,20 +216,23 @@ fn spec_invariants() {
             "/data",
             "/cache",
             "/run/dns",
+            "/run/matte/fonts",
             "/run/matte/ui.sock",
             "/run/matte/lifecycle.sock"
         ]
     );
-    let dns = s["mounts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|m| m["destination"] == "/run/dns")
-        .unwrap();
-    assert!(
-        dns["options"].as_array().unwrap().contains(&"ro".into()),
-        "DNS read-only"
-    );
+    for dir in ["/run/dns", "/run/matte/fonts"] {
+        let mount = s["mounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["destination"] == dir)
+            .unwrap();
+        assert!(
+            mount["options"].as_array().unwrap().contains(&"ro".into()),
+            "{dir} read-only"
+        );
+    }
     // No storage socket without the permission; one with it.
     let m2 = manifest(r#""storage.shared.media:rw""#, "x86_64");
     let s2 = spec::generate(&input(&m2));

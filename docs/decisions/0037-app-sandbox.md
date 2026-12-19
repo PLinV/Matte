@@ -111,6 +111,17 @@ would never see. Which servers the file lists (the network's, IPv6's,
 typed in Settings, a VPN's) is decision 0051. Certificates are the app's own (no `/etc/ssl` from the
 host): bundle the roots (`webpki-roots`) or a `cert.pem` in the payload.
 
+## Addendum: the box's fonts
+
+Inter and Space Grotesk have no Japanese, Korean or Chinese; the image's
+Noto Sans CJK has (decision 0061), but it is 16 MB, so it isn't in each
+payload. Every app gets the image's fonts folder (`/usr/share/matte/fonts`)
+read-only at `/run/matte/fonts`, named by `MATTE_FONT_DIR`, which
+`matte_app::fonts` reads: under `/run` because the payload's erofs is
+read-only, so no folder can be made in it to mount on. Without it, apps
+showed nothing of a name in those scripts. Fonts only: nothing of the
+box's to read beyond what the image ships to everyone.
+
 ## Addendum: rtnetlink with `network`
 
 `getifaddrs()` and `if_nameindex()` ask rtnetlink for the interfaces and

@@ -35,6 +35,9 @@ pub struct Input<'a> {
     pub device_name: &'a str,
     /// The box's hostname, made from that name: the container's too.
     pub hostname: &'a str,
+    /// The box's fonts folder, where it has one: what the design system's
+    /// fonts lack (Japanese, Korean, Chinese...) is taken from it.
+    pub fonts: Option<PathBuf>,
 }
 
 /// Where in the container (decision 0037).
@@ -46,6 +49,9 @@ pub const DNS_DIR: &str = "/run/dns";
 /// Host GPU userspace runtime (EGL, GLES, GBM, DRI, VA-API), mounted
 /// read-only with exec when the app has the `gpu` permission.
 pub const GPU_LIB_DIR: &str = "/run/matte/gpu/lib";
+/// The box's fonts, read-only for every app, as `MATTE_FONT_DIR`: the
+/// payload's own folders can't be mounted on (its erofs is read-only).
+pub const FONT_DIR: &str = "/run/matte/fonts";
 pub const RENDER_NODE: &str = "/dev/dri/renderD128";
 pub const TMP_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -86,6 +92,9 @@ pub fn generate(i: &Input) -> Value {
         "XDG_CACHE_HOME=/cache".into(),
         "TMPDIR=/tmp".into(),
     ];
+    if i.fonts.is_some() {
+        env.push(format!("MATTE_FONT_DIR={FONT_DIR}"));
+    }
     if m.gpu() {
         if let Some(board) = i.board.map(str::trim).filter(|b| {
             !b.is_empty() && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
@@ -115,6 +124,9 @@ pub fn generate(i: &Input) -> Value {
     ];
     if m.network() {
         mounts.push(bind(Path::new(DNS_DIR), DNS_DIR, &["ro"]));
+    }
+    if let Some(fonts) = &i.fonts {
+        mounts.push(bind(fonts, FONT_DIR, &["ro"]));
     }
     if m.gpu() {
         mounts.push(json!({

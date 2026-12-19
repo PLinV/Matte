@@ -21,6 +21,7 @@ fn main() {
         foreground: true,
         device_name: "Television",
         hostname: "television",
+        fonts: None,
     });
     println!("{}", serde_json::to_string_pretty(&spec).unwrap());
 }

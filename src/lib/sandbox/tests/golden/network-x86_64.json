@@ -642,6 +642,18 @@
       "type": "bind"
     },
     {
+      "destination": "/run/matte/fonts",
+      "options": [
+        "rbind",
+        "nosuid",
+        "nodev",
+        "noexec",
+        "ro"
+      ],
+      "source": "/usr/share/matte/fonts",
+      "type": "bind"
+    },
+    {
       "destination": "/run/matte/ui.sock",
       "options": [
         "rbind",
@@ -690,6 +702,7 @@
       "XDG_RUNTIME_DIR=/run",
       "XDG_CACHE_HOME=/cache",
       "TMPDIR=/tmp",
+      "MATTE_FONT_DIR=/run/matte/fonts",
       "RUST_LOG=info"
     ],
     "noNewPrivileges": true,
