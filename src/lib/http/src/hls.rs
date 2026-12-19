@@ -93,6 +93,18 @@ pub struct Segment {
     /// range.
     pub map: Option<(String, Option<(u64, u64)>)>,
     pub discontinuity: bool,
+    /// What `EXTINF` says after its duration: "live" for Twitch's own
+    /// segments, something else for the ads it splices in.
+    pub title: String,
+}
+
+impl Segment {
+    /// One of the ads Twitch splices into a channel: its own
+    /// initialisation section and times, which the stream the channel is
+    /// read as can't take in.
+    pub fn is_twitch_ad(&self, media: &Media) -> bool {
+        media.twitch && !self.title.is_empty() && self.title != "live"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -103,6 +115,8 @@ pub struct Media {
     pub ended: bool,
     /// `EXT-X-PLAYLIST-TYPE:EVENT`: segments are only added at its end.
     pub event: bool,
+    /// One of Twitch's, which has tags of its own.
+    pub twitch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +190,7 @@ pub fn parse(text: &str, base: &url::Url) -> Result<Playlist, String> {
     let mut media = Media::default();
     let mut sequence = 0u64;
     let mut duration = 0.0;
+    let mut title = String::new();
     let mut range = None;
     let mut last_end = 0u64;
     let mut key: Option<Key> = None;
@@ -202,13 +217,9 @@ pub fn parse(text: &str, base: &url::Url) -> Result<Playlist, String> {
                 "EXT-X-MEDIA-SEQUENCE" => sequence = value.trim().parse().unwrap_or(0),
                 "EXTINF" => {
                     is_media = true;
-                    duration = value
-                        .split(',')
-                        .next()
-                        .unwrap_or("0")
-                        .trim()
-                        .parse()
-                        .unwrap_or(0.0);
+                    let (d, t) = value.split_once(',').unwrap_or((value, ""));
+                    duration = d.trim().parse().unwrap_or(0.0);
+                    title = t.trim().to_string();
                 }
                 "EXT-X-BYTERANGE" => range = byterange(value, last_end),
                 "EXT-X-KEY" => {
@@ -232,6 +243,8 @@ pub fn parse(text: &str, base: &url::Url) -> Result<Playlist, String> {
                 "EXT-X-DISCONTINUITY" => discontinuity = true,
                 "EXT-X-ENDLIST" => media.ended = true,
                 "EXT-X-PLAYLIST-TYPE" => media.event = value.trim() == "EVENT",
+                "EXT-X-DATERANGE" if value.contains("CLASS=\"twitch-") => media.twitch = true,
+                n if n.starts_with("EXT-X-TWITCH-") => media.twitch = true,
                 _ => {}
             }
             continue;
@@ -264,6 +277,7 @@ pub fn parse(text: &str, base: &url::Url) -> Result<Playlist, String> {
             key: key.clone(),
             map: map.clone(),
             discontinuity: std::mem::take(&mut discontinuity),
+            title: std::mem::take(&mut title),
         });
         sequence += 1;
     }
@@ -565,6 +579,13 @@ impl Inner {
         let mut last_map: Option<(String, Option<(u64, u64)>)> = None;
         let mut last_progress = Instant::now();
         let mut failures = 0u32;
+        let mut retime = crate::ts::Retime::default();
+        let mut retime_mp4 = crate::mp4::Retime::default();
+        let mut in_ad = false;
+        // Fragmented MP4 read into the stream: each variant has its own
+        // initialisation section, and the stream can't take in another.
+        let mut read_mp4 = false;
+        let mut kept_mp4 = false;
         loop {
             if self.closed() {
                 return Err(Stop::Closed);
@@ -620,14 +641,38 @@ impl Inner {
             let mut got_new = false;
             let mut switched = false;
             for seg in segs.iter().filter(|s| s.sequence >= start) {
+                if seg.is_twitch_ad(&media) {
+                    if !in_ad {
+                        log::info!("hls: a Twitch ad from segment {}: left out, the channel goes on after it", seg.sequence);
+                        in_ad = true;
+                    }
+                    retime.gap();
+                    retime_mp4.gap();
+                    next = Some(seg.sequence + 1);
+                    last_progress = Instant::now();
+                    got_new = true;
+                    continue;
+                }
+                in_ad = false;
                 if seg.discontinuity && next.is_some() {
                     log::info!("hls: a discontinuity at segment {}", seg.sequence);
                 }
+                let mut init = None;
                 if seg.map.is_some() && seg.map != last_map {
                     let (u, r) = seg.map.clone().unwrap();
-                    let (init, _) = self.get(&u, r, SEGMENT_LIMIT)?;
-                    self.push(&init, 0.0, media.ended)?;
-                    last_map = seg.map.clone();
+                    let (b, _) = match self.get(&u, r, SEGMENT_LIMIT) {
+                        Ok(b) => b,
+                        // Asked again with the playlist, as a segment is.
+                        Err(Stop::Failed(e) | Stop::Gone(e))
+                            if last_progress.elapsed() < GIVE_UP =>
+                        {
+                            log::warn!("hls: the initialisation section: {e}; again");
+                            break;
+                        }
+                        Err(e) => return Err(e),
+                    };
+                    retime_mp4.init(&b);
+                    init = Some(b);
                 }
                 let fetch = Instant::now();
                 let bytes = match self.segment(seg, media.ended) {
@@ -677,19 +722,53 @@ impl Inner {
                     }
                 };
                 let secs = fetch.elapsed().as_secs_f64();
+                let ahead = self.buf.ahead_ms() / 1000.0;
+                let then = rate.next(&bandwidths, at, bytes.len(), secs, ahead);
+                let mp4 = seg.map.is_some();
+                let size = bytes.len();
+                let switch = |at: usize| {
+                    log::info!(
+                        "hls: {} b/s from now on, {} b/s before ({size} bytes in {secs:.2} s)",
+                        bandwidths[then],
+                        bandwidths[at]
+                    );
+                };
+                if then != at && mp4 && !read_mp4 {
+                    // Nothing of this variant in the stream yet: the other
+                    // one is read from this segment on.
+                    switch(at);
+                    at = then;
+                    url = ladder[at].uri.clone();
+                    switched = true;
+                    break;
+                }
+                if let Some(b) = init {
+                    self.push(&b, 0.0, media.ended)?;
+                    last_map = seg.map.clone();
+                }
+                let mut bytes = bytes;
+                let discontinuity = seg.discontinuity && next.is_some();
+                match seg.map {
+                    None => retime.segment(&mut bytes, discontinuity, seg.duration),
+                    Some(_) => retime_mp4.segment(&mut bytes, discontinuity, seg.duration),
+                }
                 self.push(&bytes, seg.duration, media.ended)?;
                 next = Some(seg.sequence + 1);
                 last_progress = Instant::now();
                 got_new = true;
-                let ahead = self.buf.ahead_ms() / 1000.0;
-                let then = rate.next(&bandwidths, at, bytes.len(), secs, ahead);
+                if mp4 {
+                    read_mp4 = true;
+                    if then != at && !kept_mp4 {
+                        log::info!(
+                            "hls: fragmented MP4, an initialisation section for each variant: stays at {} b/s",
+                            bandwidths[at]
+                        );
+                        kept_mp4 = true;
+                    }
+                    continue;
+                }
                 if then != at {
-                    log::info!(
-                        "hls: {} b/s from now on, {} b/s before ({} bytes in {secs:.2} s)",
-                        bandwidths[then],
-                        bandwidths[at],
-                        bytes.len()
-                    );
+                    switch(at);
                     at = then;
                     url = ladder[at].uri.clone();
                     // Its own playlist, from the same segment on.
@@ -927,6 +1006,11 @@ pub(crate) mod tests {
         assert_eq!(s[1].range, Some((1000, 0)));
         assert_eq!(s[2].range, Some((500, 1000)), "after the last range");
         assert!(s[2].discontinuity && !s[1].discontinuity);
+        assert_eq!((s[1].title.as_str(), s[2].title.as_str()), ("title", ""));
+        assert!(
+            !m.twitch && !s[1].is_twitch_ad(&m),
+            "a title isn't an ad but on Twitch"
+        );
         assert_eq!(s[3].key, None);
         assert_eq!(s[3].uri, "http://h/abs/s103.ts");
         assert!(is_playlist(b"\xEF\xBB\xBF  #EXTM3U\n"));
@@ -1215,6 +1299,7 @@ pub(crate) mod tests {
                     key: None,
                     map: None,
                     discontinuity: false,
+                    title: String::new(),
                 })
                 .collect()
         };
@@ -1320,6 +1405,165 @@ pub(crate) mod tests {
         assert!(
             all.chunks(SEG).all(|c| c.iter().all(|b| *b == c[0])),
             "whole segments"
+        );
+    }
+
+    /// What a fragmented MP4 ladder sends, hi slow from its `slow_from`th
+    /// segment on: the first byte of each piece read into the stream
+    /// (initialisation sections 7 and 8, segments 9 and 1).
+    fn mp4_ladder(slow_from: usize) -> Vec<u8> {
+        const SEG: usize = 200 << 10;
+        let base = serve(move |path, _, _| {
+            let playlist = |dir: &str| {
+                let mut p = format!(
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"{dir}/init.mp4\"\n"
+                );
+                for i in 0..6 {
+                    p.push_str(&format!("#EXTINF:1,\n{dir}/{i}.m4s\n"));
+                }
+                p + "#EXT-X-ENDLIST\n"
+            };
+            match path {
+                "/master.m3u8" => (
+                    200,
+                    b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080\nhi.m3u8\n\
+                      #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=640x360\nlo.m3u8\n"
+                        .to_vec(),
+                ),
+                "/hi.m3u8" => (200, playlist("hi").into_bytes()),
+                "/lo.m3u8" => (200, playlist("lo").into_bytes()),
+                "/hi/init.mp4" => (200, vec![7; 100]),
+                "/lo/init.mp4" => (200, vec![8; 100]),
+                p if p.starts_with("/hi/") => {
+                    let n: usize = p[4..].trim_end_matches(".m4s").parse().unwrap();
+                    if n >= slow_from {
+                        std::thread::sleep(Duration::from_millis(400));
+                    }
+                    (200, vec![9; SEG])
+                }
+                _ => (200, vec![1; SEG]),
+            }
+        });
+        let url = format!("{base}/master.m3u8");
+        let mut s = Stream::open(&url, vec![], Arc::new(|| false), Config::default()).unwrap();
+        let mut all = Vec::new();
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            match s.read(&mut buf).unwrap() {
+                0 => break,
+                n => all.extend_from_slice(&buf[..n]),
+            }
+        }
+        let mut firsts = vec![all[0]];
+        let mut at = 100;
+        while at < all.len() {
+            firsts.push(all[at]);
+            at += SEG;
+        }
+        firsts
+    }
+
+    #[test]
+    fn fragmented_mp4_changes_variant_only_before_it_is_read() {
+        assert_eq!(
+            mp4_ladder(0),
+            [8, 1, 1, 1, 1, 1, 1],
+            "the cheaper one from the start"
+        );
+        assert_eq!(
+            mp4_ladder(2),
+            [7, 9, 9, 9, 9, 9, 9],
+            "then kept: another initialisation can't follow"
+        );
+    }
+
+    #[test]
+    fn twitch_ads_are_left_out_and_the_channel_goes_on() {
+        const SEG: usize = 200 << 10;
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = asked.clone();
+        let base = serve(move |path, _, _| {
+            log.lock().unwrap().push(path.to_string());
+            let playlist = |dir: &str| {
+                let mut p = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n\
+                    #EXT-X-TWITCH-ELAPSED-SECS:10.000\n"
+                    .to_string();
+                for i in 0..6 {
+                    let title = if (1..4).contains(&i) {
+                        "Amazon|1234"
+                    } else {
+                        "live"
+                    };
+                    if i == 1 || i == 4 {
+                        p.push_str("#EXT-X-DISCONTINUITY\n");
+                    }
+                    p.push_str(&format!("#EXTINF:1,{title}\n{dir}/{i}.ts\n"));
+                }
+                p + "#EXT-X-ENDLIST\n"
+            };
+            match path {
+                "/master.m3u8" => (
+                    200,
+                    b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080\nhi.m3u8\n\
+                      #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=640x360\nlo.m3u8\n"
+                        .to_vec(),
+                ),
+                "/hi.m3u8" => (200, playlist("hi").into_bytes()),
+                "/lo.m3u8" => (200, playlist("lo").into_bytes()),
+                p if p.starts_with("/hi/") => (200, vec![9; SEG]),
+                _ => (200, vec![1; SEG]),
+            }
+        });
+        let url = format!("{base}/master.m3u8");
+        let mut s = Stream::open(&url, vec![], Arc::new(|| false), Config::default()).unwrap();
+        let mut all = Vec::new();
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            match s.read(&mut buf).unwrap() {
+                0 => break,
+                n => all.extend_from_slice(&buf[..n]),
+            }
+        }
+        let firsts: Vec<u8> = all.chunks(SEG).map(|c| c[0]).collect();
+        assert_eq!(firsts, [9; 3], "the channel's three, the best all along");
+        let asked = asked.lock().unwrap();
+        assert!(
+            !asked
+                .iter()
+                .any(|p| ["/hi/1.ts", "/hi/2.ts", "/hi/3.ts"].contains(&p.as_str())),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn an_initialisation_section_that_fails_once_is_asked_again() {
+        let base = serve(|path, _, n| {
+            if path.ends_with(".m3u8") {
+                let p = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"init.mp4\"\n\
+                         #EXTINF:2,\na.m4s\n#EXT-X-ENDLIST\n";
+                (200, p.as_bytes().to_vec())
+            } else if path.ends_with("init.mp4") && n == 1 {
+                (503, Vec::new())
+            } else if path.ends_with("init.mp4") {
+                (200, vec![7; 100])
+            } else {
+                (200, vec![1; 1000])
+            }
+        });
+        let url = format!("{base}/vod.m3u8");
+        let mut s = Stream::open(&url, vec![], Arc::new(|| false), Config::default()).unwrap();
+        let mut all = Vec::new();
+        let mut buf = [0u8; 300];
+        loop {
+            match s.read(&mut buf).unwrap() {
+                0 => break,
+                n => all.extend_from_slice(&buf[..n]),
+            }
+        }
+        assert_eq!(
+            (all.len(), all[0]),
+            (1100, 7),
+            "the section, then the segment"
         );
     }
 

@@ -9,8 +9,10 @@
 //! player's information panel.
 
 pub mod hls;
+pub mod mp4;
 pub mod stream;
 pub mod timeshift;
+pub mod ts;
 pub mod vod;
 
 use std::io::Read;

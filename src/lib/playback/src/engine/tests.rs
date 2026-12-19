@@ -1134,11 +1134,16 @@ fn serve_hls(dir: &std::path::Path) -> String {
     let mut key_line = String::new();
     let mut segs: Vec<(String, String)> = Vec::new(); // (EXTINF line, file)
     let mut inf = String::new();
+    // What comes before a segment and goes with it: a discontinuity, an
+    // initialisation section.
+    let mut before = String::new();
     for l in playlist.lines() {
-        if l.starts_with("#EXT-X-KEY") {
-            key_line = l.to_string();
+        if l.starts_with("#EXT-X-KEY") || l.starts_with("#EXT-X-TWITCH-") {
+            key_line.push_str(&format!("{l}\n"));
+        } else if l.starts_with("#EXT-X-DISCONTINUITY") || l.starts_with("#EXT-X-MAP") {
+            before.push_str(&format!("{l}\n"));
         } else if l.starts_with("#EXTINF") {
-            inf = l.to_string();
+            inf = format!("{}{l}", std::mem::take(&mut before));
         } else if !l.starts_with('#') && !l.is_empty() {
             segs.push((inf.clone(), l.to_string()));
         }
@@ -1167,7 +1172,7 @@ fn serve_hls(dir: &std::path::Path) -> String {
                 "/live/dir" => b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x240\nmedia/chunks\n".to_vec(),
                 "/live/media/chunks" => {
                     let mut p = format!(
-                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n{key_line}\n"
+                        "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n{key_line}"
                     );
                     for (inf, f) in &segs[first..out] {
                         p.push_str(&format!("{inf}\n../{f}\n"));
@@ -1492,6 +1497,135 @@ fn serve_files_slowly(
         }
     });
     base
+}
+
+/// `args` for ffmpeg in `dir`: false if there is no ffmpeg CLI with
+/// libx264.
+fn ffmpeg(dir: &std::path::Path, args: &[impl AsRef<std::ffi::OsStr>]) -> bool {
+    std::process::Command::new("ffmpeg")
+        .current_dir(dir)
+        .args(["-v", "error", "-y"])
+        .args(args)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[test]
+fn a_live_hls_channel_plays_on_through_an_ad() {
+    let dir = std::env::temp_dir().join(format!("matte-player-ad-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // As Twitch sends them: the channel in fragmented MP4, and an ad of
+    // another size and rate with an initialisation section of its own and
+    // times that start over, spliced in between discontinuities.
+    let fmp4 = |init: &str, segment: &str| {
+        [
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "hls",
+            "-hls_time",
+            "1",
+            "-hls_list_size",
+            "0",
+            "-hls_segment_type",
+            "fmp4",
+            "-hls_fmp4_init_filename",
+            init,
+            "-hls_segment_filename",
+            segment,
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let args = |source: &str, gop: &str, init: &str, segment: &str, out: &str| {
+        let mut a = ["-f", "lavfi", "-i", source, "-g", gop]
+            .map(String::from)
+            .to_vec();
+        a.extend(fmp4(init, segment));
+        a.push(out.into());
+        a
+    };
+    let made = ffmpeg(
+        &dir,
+        &args(
+            "testsrc2=size=320x240:rate=25:duration=24",
+            "25",
+            "main.mp4",
+            "m%03d.m4s",
+            "main.m3u8",
+        ),
+    ) && ffmpeg(
+        &dir,
+        &args(
+            "smptebars=size=640x360:rate=30:duration=3",
+            "30",
+            "ad.mp4",
+            "a%03d.m4s",
+            "ad.m3u8",
+        ),
+    );
+    if !made {
+        eprintln!("no ffmpeg CLI with libx264: skipped");
+        return;
+    }
+    let segs = |name: &str, title: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let mut out = Vec::new();
+        let mut inf = String::new();
+        for l in text.lines() {
+            if let Some(d) = l.strip_prefix("#EXTINF:") {
+                inf = format!("#EXTINF:{},{title}", d.trim_end_matches(','));
+            } else if !l.starts_with('#') && !l.is_empty() {
+                out.push(format!("{inf}\n{l}"));
+            }
+        }
+        out
+    };
+    let (main, ad) = (segs("main.m3u8", "live"), segs("ad.m3u8", "Amazon|1"));
+    let mut all = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-TWITCH-ELAPSED-SECS:0.000\n#EXT-X-MAP:URI=\"../main.mp4\"\n".to_string();
+    for s in &main[..6] {
+        all.push_str(&format!("{s}\n"));
+    }
+    all.push_str("#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"../ad.mp4\"\n");
+    for s in &ad {
+        all.push_str(&format!("{s}\n"));
+    }
+    all.push_str("#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"../main.mp4\"\n");
+    for s in &main[6 + ad.len()..] {
+        all.push_str(&format!("{s}\n"));
+    }
+    std::fs::write(dir.join("all.m3u8"), all).unwrap();
+    let url = serve_hls(&dir);
+    let s = Session::open(
+        &matte_ipc::PlayerInput::live(url, vec![]),
+        Arc::new(|| false),
+        Arc::new(|_| {}),
+    )
+    .unwrap();
+    let (s, showing) = start(s);
+    // The ad is left out: the channel stands still at most for as long as
+    // it lasts, then plays on.
+    let mut each = Vec::new();
+    for _ in 0..16 {
+        each.push(shown_over(&showing, 1000));
+    }
+    // A stop of 3 s spans four seconds of the count when it doesn't start
+    // on one.
+    let stopped = each.iter().filter(|n| **n == 0).count();
+    let short = each.iter().filter(|n| **n < 15).count();
+    assert!(
+        stopped <= 3 && short <= 4,
+        "frames shown each second: {each:?}"
+    );
+    assert!(
+        each[10..].iter().all(|n| *n >= 15),
+        "plays on after it: {each:?}"
+    );
+    showing.stop(s);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

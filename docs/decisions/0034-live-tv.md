@@ -138,7 +138,11 @@ it open files or other hosts.
   The new variant's playlist is read from the next segment's sequence
   number on: the picture changes size there, the decoder following, with
   no gap. Without it, a 1080p60 channel at 8 Mb/s on a connection that
-  gives a little more stops again and again.
+  gives a little more stops again and again. In fragmented MP4 (some of
+  Twitch's channels), each variant has an initialisation section of its
+  own, which the stream, one demuxer opened once, can't take in after
+  another: the variant is chosen on the first segment, before anything
+  is read into the stream, and kept. Said in the log.
 - **Live.** Joined three segments and 10 s from the end (from its start
   if it is shorter): close to live, with segments to spare. Three
   segments alone, as players often do, are 6 s on Twitch, too little to
@@ -193,8 +197,26 @@ it open files or other hosts.
   playlist's or the segment's number. SAMPLE-AES and DRM aren't: the
   channel says so.
 - **Discontinuities** (`EXT-X-DISCONTINUITY`: an ad, a programme spliced
-  in) are passed on as they are; a channel whose timestamps start over
-  there may stall until the next keyframe. Said in the log.
+  in): the times of the segments that follow are moved to go on from
+  where the ones before ended, and stay moved until the next one: PTS,
+  DTS and PCR in MPEG-TS (`matte_http::ts`), each track fragment's decode
+  time in fragmented MP4 (`matte_http::mp4`, in the timescale the
+  initialisation section gives its track). Times that start over
+  otherwise read as pictures late by the time they went back, which the
+  player drops. A change of size or rate there is the decoder's, as when
+  the variant changes. Said in the log.
+- **Twitch's ads** are left out. Twitch sends a channel in fragmented MP4
+  and splices its ads in with an initialisation section of their own
+  (another size, rate and timescale): the stream a channel is read as is
+  one demuxer, opened once, which can't take in a second one. Twitch's
+  playlists have tags of their own (`EXT-X-TWITCH-...`, dateranges of the
+  `twitch-...` classes); its own segments say "live" after their duration
+  (`EXTINF`), its ads something else. The times of the channel aren't
+  moved after one: they are as far on as the ad lasted, which is the time
+  that went by. The picture stands still for as long as the ad lasts,
+  less what was read ahead, and the channel plays on. Twitch mostly
+  splices an ad when a channel is joined from twitch.tv's page, and lets
+  the embedded player join without one.
 
 ## Pausing live TV
 
