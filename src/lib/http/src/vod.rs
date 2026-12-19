@@ -120,8 +120,13 @@ fn fetch(agent: &ureq::Agent, url: &str, headers: &Headers) -> Result<(Playlist,
     Ok((parse(&String::from_utf8_lossy(&bytes), &base)?, at))
 }
 
-/// The media playlists at `urls`, asked together.
+/// The media playlists at `urls`, asked together: all of them.
 fn load(urls: &[String], headers: &Headers) -> Result<Vec<Media>, String> {
+    load_each(urls, headers).into_iter().collect()
+}
+
+/// The same, each as it went.
+fn load_each(urls: &[String], headers: &Headers) -> Vec<Result<Media, String>> {
     let agent = agent();
     std::thread::scope(|scope| {
         let asked: Vec<_> = urls
@@ -153,18 +158,14 @@ fn by_sequence(m: &Media, sequence: u64) -> Option<&Segment> {
         .or_else(|| m.segments.iter().find(|s| s.sequence == sequence))
 }
 
-/// Whether the variants' playlists line up: the same segments, of the
-/// same durations, in the clear; as far as each goes when they grow.
-fn line_up(medias: &[Media]) -> bool {
-    let first = &medias[0];
-    medias[1..].iter().all(|m| {
-        (m.segments.len() == first.segments.len() || !(m.ended && first.ended))
-            && m.segments.iter().zip(&first.segments).all(|(a, b)| {
-                a.sequence == b.sequence
-                    && (a.duration - b.duration).abs() < SAME_DURATION
-                    && plain(a)
-            })
-    })
+/// Whether a variant's playlist lines up with another's: the same
+/// segments, of the same durations, in the clear; as far as each goes
+/// when they grow.
+fn lines_up(m: &Media, with: &Media) -> bool {
+    (m.segments.len() == with.segments.len() || !(m.ended && with.ended))
+        && m.segments.iter().zip(&with.segments).all(|(a, b)| {
+            a.sequence == b.sequence && (a.duration - b.duration).abs() < SAME_DURATION && plain(a)
+        })
 }
 
 /// A file's length: HEAD, or else the first byte by range.
@@ -244,31 +245,39 @@ impl Vod {
         };
         let (mut variants, mut medias) = (vec![only(None)], vec![media.clone()]);
         if let Some((offered, chosen)) = offered {
-            (variants, medias) = (vec![only(Some(&chosen))], vec![media.clone()]);
             let others: Vec<String> = offered
                 .iter()
                 .filter(|v| v.uri != chosen.uri)
                 .map(|v| v.uri.clone())
                 .collect();
-            if !others.is_empty() {
-                match load(&others, &headers) {
-                    Ok(theirs) => {
-                        let mut theirs = theirs.into_iter();
-                        let all: Vec<Media> = offered
-                            .iter()
-                            .map(|v| match v.uri == chosen.uri {
-                                true => media.clone(),
-                                false => theirs.next().unwrap_or_default(),
-                            })
-                            .collect();
-                        if line_up(&all) {
-                            (variants, medias) = (offered, all);
-                        } else {
-                            log::info!("hls: the variants' segments don't line up: one read");
+            let mut theirs = load_each(&others, &headers).into_iter();
+            (variants, medias) = (Vec::new(), Vec::new());
+            // The others that line up with the chosen one; one that can't
+            // be read or doesn't is left out.
+            for v in &offered {
+                let m = match v.uri == chosen.uri {
+                    true => media.clone(),
+                    false => match theirs.next() {
+                        Some(Ok(m)) if lines_up(&m, &media) => m,
+                        Some(Ok(_)) => {
+                            log::info!(
+                                "hls: the {} b/s variant doesn't line up: left out",
+                                v.bandwidth
+                            );
+                            continue;
                         }
-                    }
-                    Err(e) => log::info!("hls: the other variants: {e}; one read"),
-                }
+                        Some(Err(e)) => {
+                            log::info!("hls: the {} b/s variant: {e}; left out", v.bandwidth);
+                            continue;
+                        }
+                        None => continue,
+                    },
+                };
+                variants.push(v.clone());
+                medias.push(m);
+            }
+            if variants.len() < 2 {
+                (variants, medias) = (vec![only(Some(&chosen))], vec![media.clone()]);
             }
         }
         let best = variants
@@ -972,6 +981,39 @@ mod tests {
         let mut order: Vec<u8> = packets(&read_all(&mut v)).into_iter().flatten().collect();
         order.dedup();
         assert_eq!(order, [1, 2, 3, 4], "segment 2 read, not passed over");
+    }
+
+    #[test]
+    fn a_variant_that_cant_be_read_or_doesnt_line_up_is_left_out_alone() {
+        let base = serve(|path, _, _| {
+            let variant = |p: &str, n: u8| {
+                let mut s = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n".to_string();
+                for n in 0..n {
+                    s.push_str(&format!("#EXTINF:2,\n{p}{n}.ts\n"));
+                }
+                s.push_str("#EXT-X-ENDLIST\n");
+                s.into_bytes()
+            };
+            match path {
+                "/master.m3u8" => (
+                    200,
+                    b"#EXTM3U\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\nhi.m3u8\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nmid.m3u8\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360\nodd.m3u8\n\
+                    #EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=160x90\nlo.m3u8\n"
+                        .to_vec(),
+                ),
+                "/hi.m3u8" => (200, variant("hi", 5)),
+                "/mid.m3u8" => (404, vec![]),
+                "/odd.m3u8" => (200, variant("odd", 4)),
+                "/lo.m3u8" => (200, variant("lo", 5)),
+                _ => (200, vec![1; 10 * 188]),
+            }
+        });
+        let v = recording(&format!("{base}/master.m3u8"));
+        let kept: Vec<u64> = v.variants.iter().map(|v| v.bandwidth).collect();
+        assert_eq!(kept, [100000, 4000000]);
     }
 
     #[test]

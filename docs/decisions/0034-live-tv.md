@@ -174,8 +174,9 @@ it open files or other hosts.
   target durations in the background, and when the reading reaches its
   end; its length grows with it, in the progress the player tells (the
   demuxer keeps the one it had when opened, which nothing else reads).
-  The variants of a master playlist whose segments line up (the same
-  numbers, durations within 0.1 s: Twitch's) are moved between as for a
+  The variants of a master playlist whose segments line up with the one
+  chosen (the same numbers, durations within 0.1 s: Twitch's; one that
+  can't be read or doesn't is left out alone) are moved between as for a
   live channel, segment by segment, from how fast the segment playing
   came (the bytes over the time they took, `stream::Stream::fetched`)
   when the next one is opened; how much is left to play isn't known
