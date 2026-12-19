@@ -396,6 +396,9 @@ impl Rows {
 
 impl Settings {
     pub(super) fn activate_row(&mut self, row: usize) {
+        if self.nav.settings_cat == CAT_SEARCH {
+            return self.open_search_result(row);
+        }
         let Some(id) = self.rows.get(row).cloned() else {
             return;
         };
@@ -852,6 +855,9 @@ impl Settings {
 
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
+        if cat == CAT_SEARCH {
+            return self.search_rows();
+        }
         let title = match (
             self.sub_page_device().filter(|_| cat == CAT_SOUND),
             self.bt_sub_page().filter(|_| cat == CAT_DEVICES),

@@ -28,6 +28,9 @@ pub const CAT_SYSTEM: usize = 6;
 pub const CAT_STORAGE: usize = 7;
 pub const CAT_DIAGNOSTICS: usize = 8;
 pub const CAT_COUNT: usize = 9;
+/// The search bar above the categories: its results in the detail pane
+/// (`settings_cat` past the categories, none of them current).
+pub const CAT_SEARCH: usize = CAT_COUNT;
 
 /// Sizes of the lists the focus moves through.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -56,6 +59,8 @@ pub enum Effect {
     Close,
     /// Back on a setup step's own rows: the step before (decision 0045).
     SetupBack,
+    /// OK on the search bar: the keyboard, for what to look for.
+    Search,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,18 +192,21 @@ impl Nav {
             }
         }
         if !self.settings_in_detail {
+            // The search bar first, then the categories.
+            let at = |cat: usize| if cat == CAT_SEARCH { 0 } else { cat + 1 };
             return match action {
                 Action::Up | Action::Down => {
                     let d = if action == Action::Up { -1 } else { 1 };
-                    match step(self.settings_cat, CAT_COUNT, d) {
+                    match step(at(self.settings_cat), CAT_COUNT + 1, d) {
                         Some(i) => {
-                            self.settings_cat = i;
+                            self.settings_cat = if i == 0 { CAT_SEARCH } else { i - 1 };
                             self.settings_row = 0;
                             moved
                         }
                         None => vec![],
                     }
                 }
+                Action::Ok if self.settings_cat == CAT_SEARCH => vec![Effect::Search],
                 Action::Right | Action::Ok if c.setting_rows > 0 => {
                     self.settings_in_detail = true;
                     self.settings_row = 0;
@@ -355,6 +363,32 @@ mod tests {
         // Never left for the categories, even without rows.
         n.clamp(&Counts::default());
         assert!(n.settings_in_detail);
+    }
+
+    #[test]
+    fn the_search_bar_is_above_the_categories() {
+        let mut c = counts();
+        let mut n = Nav::new();
+        n.open_settings(CAT_NETWORK);
+        n.handle(Action::Left, &c);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.settings_cat, CAT_SEARCH);
+        assert!(n.handle(Action::Up, &c).is_empty(), "nothing above it");
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Search]);
+        assert!(
+            !n.settings_in_detail,
+            "OK types, it doesn't enter the results"
+        );
+        // Right goes into the results, when there are some.
+        n.handle(Action::Right, &c);
+        assert!(n.settings_in_detail);
+        n.handle(Action::Back, &c);
+        assert_eq!((n.settings_cat, n.settings_in_detail), (CAT_SEARCH, false));
+        c.setting_rows = 0;
+        assert!(n.handle(Action::Right, &c).is_empty());
+        n.handle(Action::Down, &c);
+        assert_eq!(n.settings_cat, CAT_NETWORK);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::Close]);
     }
 
     #[test]

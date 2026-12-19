@@ -27,6 +27,9 @@ export component SettingsWindow inherits Window {
     in property <string> detail-title;
     in property <[SettingRow]> detail-rows;
     in property <string> version;
+    // The search bar's query, and what the results page says without any.
+    in property <string> search-query;
+    in property <string> empty-text;
     // The subtitles' sample (decision 0050): above row `preview-row` (-1:
     // none), in the viewer's look.
     in property <int> preview-row: -1;
@@ -86,6 +89,8 @@ export component SettingsWindow inherits Window {
             detail-title: root.detail-title;
             rows: root.detail-rows;
             version: root.version;
+            search-query: root.search-query;
+            empty-text: root.empty-text;
             preview-row: root.preview-row;
             preview-scale: root.preview-scale;
             preview-colour: root.preview-colour;

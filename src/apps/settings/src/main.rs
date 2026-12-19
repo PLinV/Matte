@@ -20,6 +20,7 @@ mod diagnostics;
 mod nav;
 mod net;
 mod rows;
+mod search;
 mod services;
 mod setup;
 mod storage;
@@ -167,6 +168,8 @@ enum TextFor {
     TimeServer,
     /// A link's DNS servers (empty: Automatic).
     Dns(String),
+    /// What to look for in every setting.
+    Search,
 }
 
 /// Updates from the services, for the UI thread.
@@ -273,6 +276,8 @@ pub struct Settings {
     /// Setup decided Wi-Fi's switch already (off on Ethernet), or the
     /// viewer did: it isn't touched again.
     setup_wifi_decided: bool,
+    /// The search bar's query and its results.
+    search: search::Search,
     m_rows: Rc<VecModel<SettingRow>>,
     m_choice: Rc<VecModel<ChoiceRow>>,
 }
@@ -432,6 +437,7 @@ fn main() {
         text: None,
         setup: None,
         setup_wifi_decided: false,
+        search: Default::default(),
         m_rows,
         m_choice,
     };
@@ -612,6 +618,7 @@ impl Settings {
                 nav::Effect::Choose(i) => self.choose(i),
                 nav::Effect::Close => self.app.close(),
                 nav::Effect::SetupBack => self.setup_back(),
+                nav::Effect::Search => self.ask_search(),
             }
         }
         let c = self.counts();
@@ -771,6 +778,7 @@ impl Settings {
                 self.flash(format!("Connecting to {ssid}…"), 1);
             }
             TextFor::Vpn(f) => self.vpn_typed(f, text),
+            TextFor::Search => self.search_typed(text),
             TextFor::DeviceName => {
                 let Some(name) = matte_settings::clean_device_name(&text) else {
                     return self.flash("A name has 1 to 40 letters", 2);
@@ -898,6 +906,7 @@ impl Settings {
     /// Push the state to the window.
     fn sync(&mut self) {
         self.setup_wifi_check();
+        self.refresh_search();
         self.bt_scan_check(Instant::now());
         self.want_app_icons();
         self.vpn_stats_check();
@@ -916,6 +925,12 @@ impl Settings {
             self.sync_setup(&ui, step, &mut rows);
         }
         ui.set_detail_title(title.into());
+        ui.set_search_query(self.search.query.clone().into());
+        ui.set_empty_text(if n.settings_cat == CAT_SEARCH {
+            self.search_empty().into()
+        } else {
+            SharedString::new()
+        });
         update_model(&self.m_rows, rows);
         // The subtitles' sample, above their first row (Accessibility).
         let s = self.store.get();

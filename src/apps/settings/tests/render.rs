@@ -259,3 +259,11 @@ fn the_subtitle_sample_shows_the_chosen_style() {
     assert!(yellow > 2000, "yellow text: {yellow} px");
     assert!(black > 20000, "a black box: {black} px");
 }
+
+#[test]
+fn a_search_result_opens_its_page_on_its_row() {
+    // The third result for "refresh" is on Display > Advanced: OK opens
+    // that page, focus on it (a focused row is white).
+    let p = render("search", "tv search:refresh down down ok");
+    assert_eq!(pixel(&p, 1450, 395), [0xFF, 0xFF, 0xFF], "on its row");
+}

@@ -48,7 +48,8 @@ screenshots: build
        up right right right right ok wait:1500 shot:shots/settings.png"
     MATTE_POLICY_DIR=policy MATTE_DATA_DIR=target-data \
     {{q}}src/target/debug/matte-settings --headless --script \
-      "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
+      "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png \
+       search:hdr shot:shots/settings-search.png"
     MATTE_POLICY_DIR=policy MATTE_DATA_DIR=target-data \
     {{q}}src/target/debug/matte-settings --headless --script \
       "tv net-demo input-demo audio-demo open:settings:setup shot:shots/setup-welcome.png ok ok ok shot:shots/setup-time-zone.png"

@@ -524,6 +524,9 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.update(Update::Net(Some(net)));
     } else if let Some(what) = step.strip_prefix("tailscale-demo:") {
         s.tailscale_demo(what);
+    } else if let Some(query) = step.strip_prefix("search:") {
+        // Typed in the search bar (`+` for a space).
+        s.search_typed(query.replace('+', " "));
     } else if step == "vpn-stats" {
         s.vpn_demo_stats();
     } else if let Some(path) = step.strip_prefix("vpn-file:") {

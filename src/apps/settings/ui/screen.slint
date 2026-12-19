@@ -70,6 +70,42 @@ component Code {
     }
 }
 
+// The search bar above the categories (settings_cat past them): what was
+// looked for, or what it is for.
+component SearchBar {
+    in property <string> query;
+    in property <bool> current;
+    in property <bool> focused;
+    height: 64px;
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : Theme.surface-2;
+        border-width: root.current && !root.focused ? 2px : 0px;
+        border-color: Theme.text-3;
+    }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 16px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: Icons.search;
+            size: 26px;
+            color: root.focused ? Theme.ground : Theme.text-2;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.query != "" ? root.query : "Search settings";
+            overflow: elide;
+            vertical-alignment: center;
+            color: root.focused ? Theme.ground : root.query != "" ? Theme.text : Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: root.focused ? 600 : 500;
+        }
+    }
+}
+
 export struct StorageSegment {
     label: string,
     amount: string,
@@ -168,6 +204,8 @@ export component SettingsScreen {
     in property <string> detail-title;
     in property <[SettingRow]> rows;
     in property <string> version;
+    in property <string> search-query;
+    in property <string> empty-text;
     in property <int> preview-row: -1;
     in property <float> preview-scale: 1;
     in property <color> preview-colour: white;
@@ -215,6 +253,12 @@ export component SettingsScreen {
             letter-spacing: -0.5px;
         }
         Rectangle { height: 16px; }
+        SearchBar {
+            query: root.search-query;
+            current: root.category == root.categories.length;
+            focused: root.active && !root.in-detail && root.category == root.categories.length;
+        }
+        Rectangle { height: 8px; }
         for c[i] in root.categories: NavItem {
             label: c.label;
             icon: c.icon;
@@ -262,6 +306,16 @@ export component SettingsScreen {
                 font-family: Theme.display-font;
                 font-size: 40px;
                 font-weight: 600;
+            }
+            if root.rows.length == 0 && root.empty-text != "": Text {
+                x: 16px + 28px;
+                y: 80px + 16px;
+                width: parent.width - 2 * self.x;
+                text: root.empty-text;
+                wrap: word-wrap;
+                color: Theme.text-2;
+                font-family: Theme.ui-font;
+                font-size: 26px;
             }
             list := Rectangle {
                 y: 80px;

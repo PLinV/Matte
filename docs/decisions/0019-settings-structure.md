@@ -47,3 +47,14 @@ so it moved out of System, away from Restart and Power off, to the read-
 only pages it helps with. HDR, tone mapping and frame rate matching
 decide the signal sent to the TV, so they stay under Display rather than
 in a separate Playback category.
+
+**Search.** A search bar sits above the categories. OK opens the system
+keyboard; the words typed (each one, in any order, hyphens and case
+ignored: "wifi" finds Wi-Fi) are looked for in every row's name, value
+and description, its section and its page. The pages searched are each
+category's own and the settings pages one row away (Display > Advanced,
+System > Advanced and Updates, an audio or Bluetooth device's page);
+lists to pick from (time zones, names, VPN fields) and apps' pages are
+not. Results are grouped under their page's name; OK on one opens that
+page as if its rows had been pressed, focus on the row, so Back walks
+out of it as usual.
