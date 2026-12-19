@@ -58,7 +58,7 @@ impl Inner {
             (!paused).then(|| std::time::Instant::now() + PROGRESS_EVERY);
         self.send(PlayerEvent::Progress {
             position_ms: s.position_ms(),
-            duration_ms: s.info.duration_ms,
+            duration_ms: s.duration_ms(),
             paused,
             title: s.title,
         });
@@ -288,7 +288,7 @@ fn tick_loop(inner: Arc<Inner>) {
 
 /// Near the end of a title, open what follows it, on a thread of its own.
 fn preload(inner: &Arc<Inner>, s: &Session) {
-    let left = match s.info.duration_ms {
+    let left = match s.duration_ms() {
         0 => return,
         d => d.saturating_sub(s.position_ms()),
     };

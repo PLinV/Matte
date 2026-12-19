@@ -524,6 +524,10 @@ impl Shell {
                 title,
             } => {
                 if title == self.player.title {
+                    // A recording still growing: its length with it.
+                    if let Some(i) = self.player.info.as_mut().filter(|i| i.duration_ms > 0) {
+                        i.duration_ms = i.duration_ms.max(duration_ms);
+                    }
                     self.playback_progress(position_ms, duration_ms, paused);
                     self.music_progress(position_ms, duration_ms, paused);
                 }
