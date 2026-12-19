@@ -82,7 +82,7 @@ and 64-bit Arm Raspberry Pis (`rpi3`, `rpi4`, `rpi5`).
 | `intel` | x86-64 | Intel integrated graphics, Skylake (2015) to Meteor Lake / Arrow Lake | GPU (Mesa iris) | GPU (VA-API) |
 | `amd` | x86-64 | Ryzen with a Radeon 780M; other GPUs need their firmware added | GPU (Mesa radeonsi) | GPU (VA-API, Mesa) |
 | `nvidia` | x86-64 | NVIDIA graphics card, Turing (GTX 16xx, RTX 20xx) and newer; carries NVIDIA's driver ([notes](external/board/nvidia/README.md)), untested on hardware | GPU (NVIDIA's OpenGL ES) | GPU (NVDEC through VA-API) |
-| `rpi3` | arm64 | Raspberry Pi 3 Model B, B+, A+ (SD card or USB drive) | GPU (Mesa vc4, OpenGL ES 2) | H.264 on the firmware's decoder (untested on hardware), the rest on the CPU |
+| `rpi3` | arm64 | Raspberry Pi 3 Model B, B+, A+ (SD card or USB drive) | GPU (Mesa vc4, OpenGL ES 2) | H.264 on the firmware's decoder, the rest on the CPU |
 | `rpi4` | arm64 | Raspberry Pi 4, Pi 400, Compute Module 4 (SD card or USB drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
 | `rpi5` | arm64 | Raspberry Pi 5, Pi 500, Compute Module 5 (SD card, USB or NVMe drive) | GPU (Mesa v3d) | HEVC on the SoC's decoder (untested on hardware), H.264 on the CPU |
 | `qemu` | x86-64 | Virtual machine | GPU with `--gpu virgl` (Mesa virgl), else CPU | CPU |
@@ -92,8 +92,8 @@ when it can't (no driver, EGL failing): `renderer` in
 [`policy/display-modes.toml`](policy/display-modes.toml) or
 `matte.renderer=software` on the kernel command line choose the CPU, and
 Settings > Diagnostics says which draws. The GPU paths have run in QEMU
-and on an Intel Meteor Lake PC; the AMD and Raspberry Pi ones haven't run
-on hardware yet. The `rpi3` board's GPU has OpenGL ES 2 only: it draws the
+on an Intel Meteor Lake PC and on a Raspberry Pi 3; the AMD, Pi 4 and Pi 5
+ones haven't run on hardware yet. The `rpi3` board's GPU has OpenGL ES 2 only: it draws the
 UI and composes 8-bit video, and HDR is tone-mapped by the CPU.
 
 Wi-Fi works only on the `intel` board, with an Intel AX200, AX201, AX210 or
@@ -107,7 +107,7 @@ decoder through Raspberry Pi's FFmpeg patches, H.264 on the CPU
 board, whose only hardware decoder is HEVC
 ([notes](external/board/rpi5/README.md)). The `rpi3` board decodes H.264
 up to 1080p with the firmware's decoder, which its CPU can't, and has
-Wi-Fi, Bluetooth and HDMI-CEC built in; it hasn't run on hardware either
+Wi-Fi, Bluetooth and HDMI-CEC built in; it has run on a Raspberry Pi 3
 ([notes](external/board/rpi3/README.md)).
 
 Matte runs from the USB stick and installs nothing on the PC's internal disk,
