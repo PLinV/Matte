@@ -760,8 +760,7 @@ fn another_format_or_another_choice_ends_the_title() {
     assert_eq!(s.title, 1);
 }
 
-#[test]
-fn a_track_whose_bitstream_cannot_be_opened_plays_as_pcm() {
+fn two_tracks(name: &str, first: &str, second: &str) -> Option<(Session, Showing)> {
     let args = [
         "-f",
         "lavfi",
@@ -784,15 +783,69 @@ fn a_track_whose_bitstream_cannot_be_opened_plays_as_pcm() {
         "-c:v",
         "mpeg4",
         "-c:a:0",
-        "pcm_s16le",
+        first,
         "-c:a:1",
-        "ac3",
+        second,
         "-metadata:s:a:0",
         "language=jpn",
         "-metadata:s:a:1",
         "language=eng",
     ];
-    let Some((mut s, showing)) = play_clip("switch.mkv", &args) else {
+    play_clip(name, &args)
+}
+
+#[test]
+fn bluetooth_reopens_between_tracks_with_the_same_pcm_format() {
+    let Some((mut s, showing)) = two_tracks("bluetooth.mkv", "flac", "aac") else {
+        return;
+    };
+    // ALSA's file plugin writes to null and a file. Unlink the file
+    // between tracks: only a fresh open can write to the path again.
+    let path = std::env::temp_dir()
+        .join(format!("matte-player-{}", std::process::id()))
+        .join("link.raw");
+    let _ = std::fs::remove_file(&path);
+    let sink = Sink {
+        pcm: format!("file:{}", path.display()),
+        delay_ms: 0,
+    };
+    *s.sh.output.lock().unwrap() = Some(super::ActiveOutput {
+        sink: sink.clone(),
+        max_channels: 2,
+        rates: vec![48_000],
+        bits: vec![16],
+        fixed_rate: None,
+        fixed_bits: None,
+        passthrough: vec![],
+        id: String::new(),
+        kind: matte_ipc::OutputKind::Bluetooth,
+        software_volume: true,
+    });
+    *s.sh.sink.lock().unwrap() = Some(sink);
+    let audible = || {
+        std::fs::read(&path).is_ok_and(|data| {
+            data.chunks_exact(2)
+                .any(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 100)
+        })
+    };
+    assert!(wait(audible));
+    let fmt = s.sh.fmt();
+    for index in [2, 1] {
+        std::fs::remove_file(&path).unwrap();
+        s.select(super::TrackReq::Audio(index, None));
+        assert!(
+            wait(audible),
+            "no samples on a fresh stream for track {index}"
+        );
+        assert_eq!(s.sh.fmt(), fmt);
+    }
+    showing.stop(s);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_track_whose_bitstream_cannot_be_opened_plays_as_pcm() {
+    let Some((mut s, showing)) = two_tracks("switch.mkv", "pcm_s16le", "ac3") else {
         return;
     };
     // null accepts PCM but cannot be opened for IEC 61937, even if

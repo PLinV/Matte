@@ -173,6 +173,8 @@ struct Shared {
     clock: Mutex<ClockPoint>,
     playing: AtomicBool,
     generation: AtomicU64,
+    /// Reopen the Bluetooth stream at the next track switch's seek.
+    reopen_audio: AtomicBool,
     seek_to: Mutex<Option<i64>>,
     stop: AtomicBool,
     eof: AtomicBool,

@@ -98,6 +98,11 @@ impl SoundThread {
             let g = self.sh.generation.load(Ordering::Acquire);
             if g != self.gen {
                 self.new_generation(g);
+                if self.pcm.is_none() {
+                    // The next turn opens the device again before taking
+                    // any of the new sound.
+                    continue;
+                }
             }
             let playing = self.sh.playing.load(Ordering::Relaxed);
             if !playing {
@@ -183,6 +188,10 @@ impl SoundThread {
         self.written_us = 0;
         self.replay.clear();
         self.held = false;
+        if self.sh.reopen_audio.swap(false, Ordering::AcqRel) && self.pcm.is_some() {
+            log::info!("sound: reopening Bluetooth after an audio track switch");
+            self.pcm = None;
+        }
     }
 
     /// Paused: silence at once, then wait. What the device hadn't

@@ -13,7 +13,10 @@
   the codecs and profiles `policy/bluetooth.toml` gives (decision 0021). It is an ALSA plugin: the player opens
   `bluealsa:DEV=<address>,PROFILE=a2dp` like any PCM (wrapped in `plug`,
   which converts rate and format). The plugin's delay includes the
-  Bluetooth link, so the audio clock stays right.
+  Bluetooth link, so the audio clock stays right. When switching audio
+  tracks in a movie the player reopens the Bluetooth stream at the seek,
+  even when both tracks use the same PCM format. After a drop alone the
+  headset can stay silent while the plugin still accepts samples.
 - **btd** is our side, the way netd is for iwd (decision 0009): it follows
   BlueZ's objects through its D-Bus signals (decision 0020) and gives the shell a `BtStatus`; it scans,
   pairs and connects on the shell's request; its agent answers BlueZ's pairing questions only for

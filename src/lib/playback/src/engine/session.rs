@@ -125,6 +125,7 @@ impl Session {
             }),
             playing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
+            reopen_audio: AtomicBool::new(false),
             seek_to: Mutex::new(None),
             stop: AtomicBool::new(false),
             eof: AtomicBool::new(false),
@@ -266,6 +267,21 @@ impl Session {
         // Live: nothing to seek back to; the new track follows from what is
         // decoded next.
         let seek = !(self.no_timestamps && reads_nothing) && !self.sh.live;
+        // Two different tracks can both be stereo PCM at the Bluetooth
+        // link's one rate. Reusing the same BlueALSA handle after a drop
+        // can leave the headset silent even as writes keep succeeding.
+        if seek
+            && matches!(req, TrackReq::Audio(..))
+            && self
+                .sh
+                .output
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|o| o.kind == OutputKind::Bluetooth)
+        {
+            self.sh.reopen_audio.store(true, Ordering::Release);
+        }
         self.sh.track_req.lock().unwrap().push(req);
         if seek {
             let pos = self.position_ms();
