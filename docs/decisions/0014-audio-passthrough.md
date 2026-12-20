@@ -40,6 +40,12 @@ Quick settings) or other settings for it (a format switched off,
 Surround sound changed, PCM settings) make the player choose passthrough
 or PCM again and pick up from where it is, as an audio track change does.
 
+If opening the bitstream fails, the player retries after half a second
+to allow for an HDMI mode change. If that fails too, it decodes the
+selected track to PCM and discards any queued bursts. A movie resumes at
+the current position. Live TV continues with the next packets. The next
+track or output change uses the device’s advertised formats again.
+
 **Not done.** UI sounds are never mixed into a bitstream (there are none
 yet; `ui_sounds_during_passthrough` in audio-formats.toml). MPEG-H, AAC
 and DTS:X Pro passthrough aren't offered. An output that takes bitstreams

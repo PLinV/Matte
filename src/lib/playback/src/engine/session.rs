@@ -261,7 +261,7 @@ impl Session {
         let reads_nothing = match req {
             TrackReq::Subtitle(None) | TrackReq::Subtitles(_) => true,
             TrackReq::Subtitle(Some(id)) => id >= matte_av::EXTERNAL,
-            TrackReq::Audio(..) | TrackReq::Output => false,
+            TrackReq::Audio(..) | TrackReq::Output | TrackReq::PcmFallback(..) => false,
         };
         // Live: nothing to seek back to; the new track follows from what is
         // decoded next.

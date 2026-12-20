@@ -761,6 +761,91 @@ fn another_format_or_another_choice_ends_the_title() {
 }
 
 #[test]
+fn a_track_whose_bitstream_cannot_be_opened_plays_as_pcm() {
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=320x240:rate=24:duration=12",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=12",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=880:sample_rate=48000:duration=12",
+        "-map",
+        "0",
+        "-map",
+        "1",
+        "-map",
+        "2",
+        "-c:v",
+        "mpeg4",
+        "-c:a:0",
+        "pcm_s16le",
+        "-c:a:1",
+        "ac3",
+        "-metadata:s:a:0",
+        "language=jpn",
+        "-metadata:s:a:1",
+        "language=eng",
+    ];
+    let Some((mut s, showing)) = play_clip("switch.mkv", &args) else {
+        return;
+    };
+    // null accepts PCM but cannot be opened for IEC 61937, even if
+    // the output advertised Dolby Digital.
+    let sink = s.sh.sink.lock().unwrap().clone().unwrap();
+    *s.sh.output.lock().unwrap() = Some(super::ActiveOutput {
+        sink,
+        max_channels: 2,
+        rates: vec![],
+        bits: vec![],
+        fixed_rate: None,
+        fixed_bits: None,
+        passthrough: vec!["ac3".into()],
+        id: String::new(),
+        kind: matte_ipc::OutputKind::Hdmi,
+        software_volume: false,
+    });
+    assert!(wait(|| s.sh.audio_clock.load(Ordering::Relaxed)));
+    s.select(super::TrackReq::Audio(2, None));
+    assert!(wait(|| s.sh.fmt().passthrough == Some("ac3")));
+    let sh = s.sh.clone();
+    let playing = |codec: &str| {
+        sh.fmt().passthrough.is_none()
+            && sh.audio_clock.load(Ordering::Relaxed)
+            && sh
+                .details
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|i| i.audio.as_ref())
+                .is_some_and(|a| a.0 == codec)
+    };
+    assert!(wait(|| playing("ac3")));
+    // A seek still decodes the second track, with audible samples.
+    s.pause();
+    s.seek(2000);
+    assert!(wait(|| {
+        if sh.seeking() {
+            return false;
+        }
+        let q = sh.audio.lock().unwrap();
+        q.chunks.iter().any(|(_, _, data)| {
+            data.chunks_exact(2)
+                .any(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 100)
+        })
+    }));
+    s.select(super::TrackReq::Audio(1, None));
+    s.play();
+    assert!(wait(|| playing("pcm_s16le")));
+    showing.stop(s);
+}
+
+#[test]
 fn sound_that_starts_late_does_not_hold_the_picture() {
     // Later than the ring is long (12 frames at 24 fps): issue #23. And
     // within it: the picture before the sound isn't jumped over.

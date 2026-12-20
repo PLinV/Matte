@@ -193,7 +193,7 @@ impl Decoder {
         if reqs.is_empty() && !fetched {
             return;
         }
-        let mut rechoose = false;
+        let (mut rechoose, mut fallback) = (false, false);
         for r in reqs {
             let what = format!("{r:?}");
             let res = match r {
@@ -205,6 +205,12 @@ impl Decoder {
                 TrackReq::Subtitles(list) => {
                     self.media.set_subtitles(&list);
                     Ok(())
+                }
+                TrackReq::PcmFallback(sink, fmt) => {
+                    // A newer selection or output change takes priority.
+                    fallback |= self.sh.fmt() == fmt
+                        && self.sh.sink.lock().unwrap().as_ref() == Some(&sink);
+                    continue;
                 }
                 TrackReq::Output => {
                     rechoose = true;
@@ -223,8 +229,19 @@ impl Decoder {
         }
         // The track or the output changed: passthrough or PCM, and
         // which PCM, are decided again (the seek below starts afresh).
-        if rechoose && self.sh.fmt().channels > 0 {
-            let out = self.sh.output.lock().unwrap().clone();
+        if (rechoose || fallback) && self.sh.fmt().channels > 0 {
+            let mut out = self.sh.output.lock().unwrap().clone();
+            if fallback && !rechoose {
+                // Only for this selection. Leave audiod's capabilities
+                // intact for the next track or device.
+                if let Some(o) = &mut out {
+                    o.passthrough.clear();
+                }
+                if !self.sh.live {
+                    let now = self.sh.now_us();
+                    self.sh.seek_to.lock().unwrap().get_or_insert(now);
+                }
+            }
             match choose_audio(&mut self.media, out.as_ref(), self.sh.pcm_rates.as_deref()) {
                 Ok(f) => {
                     if f != self.sh.fmt() {
@@ -234,8 +251,14 @@ impl Decoder {
                             f.channels,
                             f.label()
                         );
+                        // Never send queued IEC bursts to a PCM device
+                        // (or PCM to a receiver expecting bursts).
+                        let mut q = self.sh.audio.lock().unwrap();
+                        q.chunks.clear();
+                        q.queued_us = 0;
+                        self.merger.clear();
+                        *self.sh.audio_format.lock().unwrap() = f;
                     }
-                    *self.sh.audio_format.lock().unwrap() = f;
                 }
                 Err(e) => log::warn!("sound: can't set the output up: {e}"),
             }
