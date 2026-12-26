@@ -840,3 +840,50 @@ fn a_pipe_is_waited_for_until_the_title_closes() {
         assert!(pipe.read(&mut buf).is_err());
     }
 }
+
+/// A lost picture must not leave the app playing sound indefinitely.
+#[test]
+fn a_fatal_live_video_error_reaches_the_app_player() {
+    let Some(v) = make(
+        "broken.ivf",
+        &[
+            "-f", "lavfi", "-i", "color=size=64x64:rate=25:duration=1",
+            "-c:v", "libvpx-vp9", "-deadline", "realtime",
+        ],
+    ) else {
+        return;
+    };
+    // Valid IVF packet headers, but no decodable VP9 after the first second.
+    let mut bytes = std::fs::read(&v).unwrap();
+    for pts in 25u64..175 {
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&pts.to_le_bytes());
+        bytes.extend_from_slice(&[0; 16]);
+    }
+    std::fs::write(&v, bytes).unwrap();
+    let Some(a) = make(
+        "sound.ac3",
+        &["-f", "lavfi", "-i", "sine=duration=8", "-c:a", "ac3"],
+    ) else {
+        return;
+    };
+    for audio in [vec![], vec![audio(a, "en", true)]] {
+        let input = CustomInput {
+            live: true,
+            video: Some(raw(v.clone(), "ivf")),
+            audio,
+            ..Default::default()
+        };
+        let mut p = Pipeline::custom(input, Arc::new(|| false)).unwrap();
+        let mut shown = false;
+        loop {
+            match p.next_frame() {
+                Ok(Frame::Video(_)) => shown = true,
+                Ok(Frame::Audio(_)) => {}
+                Ok(Frame::End) => panic!("a failed video decoder was treated as clean EOF"),
+                Err(_) => break,
+            }
+        }
+        assert!(shown);
+    }
+}

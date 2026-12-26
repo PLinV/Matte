@@ -193,6 +193,13 @@ an audio (or subtitle) stream of the file is ignored, not an error, and
 `audio_stream` is ignored when `audio` is given. `External(i)` is the `i`th of
 `subtitles`.
 
+## App-fed video
+
+With `OpenStream`, the app feeds IVF video and ADTS audio through separate
+pipes. A clean end of either pipe lets the other play out. If video decoding
+fails after repeated errors, playback stops for both tracks. Handle the
+error in `PlaybackEnded` before opening another stream.
+
 ## What the box decodes
 
 Before choosing a stream (direct play or a transcode, H.264 or HEVC), an

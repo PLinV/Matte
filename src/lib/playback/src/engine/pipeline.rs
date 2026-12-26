@@ -495,9 +495,9 @@ impl Pipeline {
             let shift = |t: Option<i64>| t.map(|t| t + p.offset_us);
             let frame = match p.media.next_frame() {
                 Ok(f) => f,
-                // A live producer's close can surface as an FFmpeg demux or
-                // decoder error rather than EOF (streaming WAV on a FIFO).
-                Err(e) if live => {
+                // Closing a live audio pipe (streaming WAV) can look like
+                // an error. A failed video decoder must reach the app.
+                Err(e) if live && self.video.is_none() => {
                     log::debug!("live input ended: {e}");
                     Frame::End
                 }
@@ -526,7 +526,9 @@ impl Pipeline {
             let p = &mut self.parts[k];
             let frame = match p.media.next_frame() {
                 Ok(f) => f,
-                Err(e) if live => {
+                // Treating a failed picture as EOF would let the sound
+                // and the playback clock run on alone.
+                Err(e) if live && self.video != Some(k) => {
                     log::debug!("live input ended: {e}");
                     Frame::End
                 }

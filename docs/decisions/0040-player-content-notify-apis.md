@@ -54,6 +54,8 @@ system API stay with system apps.
 **App-fed video.** A foreground app that demuxes its own media
 can give the player read ends of IVF and ADTS pipes with `OpenStream`.
 The shell owns playback and stops it when the app leaves the foreground.
+If the video decoder gives up, the player stops both tracks and reports
+an error. A clean end of one pipe still lets the other play out.
 The app can use `StreamBounds` to position its own stream under the UI.
 Coordinates are ten-thousandths of the stage so UI resolution can change
 independently of video resolution. The shell checks that the rectangle

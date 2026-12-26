@@ -120,6 +120,7 @@ type FrameRate (num: int, den: int)
 # frame_rate: the video's, which IVF doesn't say. Given, the TV's refresh
 # rate follows it as for a video the player opens itself (the viewer's
 # settings decide): for a video that fills the screen, not a preview.
+# A fatal video decode error stops both tracks and ends the stream with an error.
 method OpenStream(
   video_fd: ?int,
   audio_fd: ?int,
