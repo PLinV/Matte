@@ -121,8 +121,10 @@ pub struct YuvDraw {
 pub enum Frame<'a> {
     /// The CPU's picture at the screen's size, BGRX (`stride` bytes a row),
     /// or (`deep`) XRGB2101010, already in the TV's HDR signal. `new`:
-    /// other pixels than the last time (they are uploaded).
+    /// other pixels than the last time (they are uploaded). `src` (x, y, w,
+    /// h) of it is drawn onto `dst` of the screen.
     Bgrx {
+        src: [u32; 4],
         dst: (i32, i32, u32, u32),
         size: (u32, u32),
         stride: usize,
@@ -134,7 +136,7 @@ pub enum Frame<'a> {
     /// The CPU's picture at the screen's size in Y'CbCr: XV30 (packed
     /// 10-bit 4:4:4; Cb in the low bits, then Y, then Cr), the bars black
     /// in it, converted as [`Frame::Yuv`] is with `draw`'s matrix, range
-    /// and HDR (its `src` and `dst` aren't used: the whole buffer is drawn).
+    /// and HDR (its `src` in the buffer).
     Packed {
         size: (u32, u32),
         stride: usize,

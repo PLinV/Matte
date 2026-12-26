@@ -136,6 +136,7 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
     c.begin_target((W, H), matte_gl::ARGB2101010, Vec::new, [0.0, 0.0, 0.0, 1.0])
         .unwrap();
     let picture = matte_gl::compose::Frame::Bgrx {
+        src: [0, 0, W, H],
         dst: (0, 0, W, H),
         size: (W, H),
         stride: W as usize * 4,

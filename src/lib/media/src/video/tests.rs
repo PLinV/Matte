@@ -68,6 +68,15 @@ fn pixel_frames_may_be_ycbcr_with_subtitles_as_a_layer() {
         panic!()
     };
     assert_eq!((slot, r.yuv_pixels(slot)), (j, None));
+    let (vw, vh) = r.size();
+    assert_eq!(r.picture(slot), (0, 0, vw, vh), "all of it");
+    // Or with the bars the player drew around the picture.
+    let j = w.acquire().unwrap();
+    w.publish_picture(j, (2, 0, 4, 4), 80_000_000, 0);
+    let Pick::Show { slot, .. } = r.pick(80_000_000, false) else {
+        panic!()
+    };
+    assert_eq!((slot, r.picture(slot)), (j, (2, 0, 4, 4)));
 }
 
 #[test]

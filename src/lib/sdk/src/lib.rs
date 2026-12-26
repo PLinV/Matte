@@ -398,7 +398,8 @@ impl App {
         rpc::call::<_, Empty>(&mut c, matte_api::player::OPEN_STREAM, &req, &fds).map(|_| ())
     }
 
-    /// Position the app's video in ten-thousandths of the stage and request
+    /// Position the app's video in ten-thousandths of the stage (it is
+    /// fitted in `rect`, in its own shape, and centred) and request
     /// dropped frame counts with subsequent stream progress reports.
     pub fn stream_bounds(&self, rect: Rect) -> Result<(), Error> {
         let mut c = connect("player")?;

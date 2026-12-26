@@ -321,7 +321,7 @@ impl Decoder {
     fn publish_pixels(&mut self, ring: &Ring, slot: usize, pts: i64) {
         let stride = ring.stride();
         match self.media.video(ring.frame_mut(slot), stride) {
-            Ok(yuv) => {
+            Ok((picture, yuv)) => {
                 match yuv {
                     // HDR left for the shell's GPU to tone-map: its
                     // subtitles a layer, as a plane frame's.
@@ -340,7 +340,7 @@ impl Decoder {
                         };
                         ring.publish_yuv(slot, &f, pts * 1000, self.gen);
                     }
-                    None => ring.publish(slot, pts * 1000, self.gen),
+                    None => ring.publish_picture(slot, picture, pts * 1000, self.gen),
                 }
                 self.published(ring, pts);
             }

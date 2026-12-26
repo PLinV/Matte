@@ -76,10 +76,24 @@ impl Ring {
         }
     }
 
-    /// Hand a filled slot of pixels (BGRX) to the shell, due at `pts_ns`.
+    /// Hand a slot filled with pixels (BGRX) to the shell, due at `pts_ns`.
     pub fn publish(&self, i: usize, pts_ns: i64, generation: u64) {
+        let (w, h) = self.size();
+        self.publish_picture(i, (0, 0, w, h), pts_ns, generation);
+    }
+
+    /// The same, the picture being at `dst` (x, y, w, h) of the slot, black
+    /// bars around it.
+    pub fn publish_picture(
+        &self,
+        i: usize,
+        dst: (i32, i32, u32, u32),
+        pts_ns: i64,
+        generation: u64,
+    ) {
         let s = self.slot(i) as *const Slot as *mut Slot;
         unsafe {
+            (*s).dst = [dst.0, dst.1, dst.2 as i32, dst.3 as i32];
             (*s).yuv = 0;
             (*s).sub = 0;
             (*s).hdr = [0; 3];

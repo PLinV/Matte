@@ -2670,6 +2670,12 @@ int tav_video_ex(tav *t, uint8_t *dst, int stride, tav_plane_frame *pf) {
         return -1;
     int x0, y0, w, h;
     fit_picture(t, f, &x0, &y0, &w, &h);
+    if (pf) {
+        pf->dst_x = x0;
+        pf->dst_y = y0;
+        pf->dst_w = w;
+        pf->dst_h = h;
+    }
     int transfer = frame_transfer(t, f);
     /* In the TV's own HDR signal: as it is, 10-bit, straight from swscale.
      * HDR the shell tone-maps: Y'CbCr as it is, 10-bit (XV30). Other HDR:
@@ -2747,10 +2753,6 @@ int tav_video_ex(tav *t, uint8_t *dst, int stride, tav_plane_frame *pf) {
         return r;
     if (packed) {
         /* The shell converts and tone-maps it; subtitles are its layer. */
-        pf->dst_x = x0;
-        pf->dst_y = y0;
-        pf->dst_w = w;
-        pf->dst_h = h;
         pf->encoding = frame_encoding(f, transfer);
         pf->full_range = full;
         pf->transfer = transfer;

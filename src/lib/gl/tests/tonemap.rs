@@ -94,6 +94,7 @@ fn compare_packed(path: &std::path::Path, node: &std::fs::File, profile: ToneMap
     let p = m
         .video_for_shell(&mut packed, W as usize * 4)
         .unwrap()
+        .1
         .expect("HDR left for the shell");
     assert!(m.info().details.tone_map.ends_with("by the shell's GPU"));
     assert_eq!(p.dst, (0, 138, 1920, 804), "2.39:1 letterboxed in 1080p");

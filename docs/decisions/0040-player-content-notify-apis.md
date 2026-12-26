@@ -58,6 +58,8 @@ The app can use `StreamBounds` to position its own stream under the UI.
 Coordinates are ten-thousandths of the stage so UI resolution can change
 independently of video resolution. The shell checks that the rectangle
 fits the stage and applies it to the video layer. The default is full screen.
+The rectangle is a frame, not a shape to take: the video is as large as
+fits in it, in its own shape (its sample aspect included), centred.
 Only streams that request bounds receive the optional `dropped_frames`
 count on progress events. This keeps the event format unchanged for older
 clients that reject unknown fields.

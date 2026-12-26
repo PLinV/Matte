@@ -132,6 +132,7 @@ struct Slot {
     generation: AtomicU64,
     _pad2: u64,
     // Plane rings: the frame (written while WRITING, read once READY).
+    // Pixel rings: `dst`, where the picture is.
     surface: u32,
     src: [u32; 4],
     dst: [i32; 4],
@@ -416,6 +417,13 @@ impl Ring {
             }),
             hdr: (s.hdr[0] != 0).then_some((s.hdr[0] as u8, s.hdr[1] as u8, s.hdr[2])),
         }
+    }
+
+    /// Where the picture is on the screen (x, y, w, h) in slot `i`, fitted
+    /// to it: in a pixel ring, black bars are around it (while the slot is
+    /// the shell's).
+    pub fn picture(&self, i: usize) -> (i32, i32, u32, u32) {
+        self.plane_frame(i).dst
     }
 
     /// Slot `i`'s pixels as Y'CbCr for the GPU, if they are (pixel rings,

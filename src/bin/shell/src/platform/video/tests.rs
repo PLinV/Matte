@@ -16,6 +16,82 @@ fn app_bounds_preserve_letterboxing() {
     );
 }
 
+/// In an app's bounds the video keeps the shape the player gave it on the
+/// whole screen: as large as fits, centred.
+#[test]
+fn the_picture_keeps_its_shape_in_the_apps_bounds() {
+    const HD: (u32, u32) = (1920, 1080);
+    let full = [0, 0, 10000, 10000];
+    // A portrait video (9:16, 608x1080 on the screen) in a portrait frame
+    // (a YouTube Short): all of the frame, not a third of its width.
+    let portrait = (656, 0, 608, 1080);
+    let short = [3417, 0, 3167, 10000];
+    assert_eq!(placed(Some(short), portrait, HD), (656, 0, 608, 1080));
+    // The same in a landscape frame half the screen's size, then in one
+    // of the whole screen: where the player had it.
+    let half = [2500, 2500, 5000, 5000];
+    assert_eq!(placed(Some(half), portrait, HD), (808, 270, 304, 540));
+    assert_eq!(placed(Some(full), portrait, HD), portrait);
+    // 16:9 in the same frames, and in one of its shape: all of it.
+    let wide = (0, 0, 1920, 1080);
+    assert_eq!(placed(Some(half), wide, HD), (480, 270, 960, 540));
+    assert_eq!(placed(Some(short), wide, HD), (656, 369, 608, 342));
+    // A square, and a wide film with bars above and under it.
+    let square = (420, 0, 1080, 1080);
+    assert_eq!(placed(Some(short), square, HD), (656, 236, 608, 608));
+    assert_eq!(placed(Some(half), square, HD), (690, 270, 540, 540));
+    let film = (0, 138, 1920, 804);
+    assert_eq!(placed(Some(half), film, HD), (480, 339, 960, 402));
+    // On a 4K screen the same frame is the same place.
+    assert_eq!(
+        placed(Some(half), (1312, 0, 1216, 2160), (3840, 2160)),
+        (1616, 540, 608, 1080)
+    );
+    // Nothing strange from a sliver or an empty picture.
+    let (_, _, w, h) = placed(Some([9999, 0, 1, 10000]), wide, HD);
+    assert!(w >= 1 && h >= 1);
+    placed(Some(half), (0, 0, 0, 0), HD);
+}
+
+/// The CPU's (and the GPU's) pixels come with the bars the player drew
+/// around the picture: in an app's bounds only the picture is shown.
+#[test]
+fn pixels_in_the_apps_bounds_leave_the_players_bars() {
+    // A 2x4 picture in the middle of an 8x4 screen: 1 and 2 across.
+    let ring = Ring::create(8, 4, 2).unwrap();
+    let path = ring.path().to_path_buf();
+    let i = ring.acquire().unwrap();
+    for row in ring.frame_mut(i).chunks_mut(32) {
+        for (x, p) in row.chunks_mut(4).enumerate() {
+            let v = [0u32, 0, 0, 1, 2, 0, 0, 0][x];
+            p.copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    ring.publish_picture(i, (3, 0, 2, 4), 0, 0);
+    let mut v = VideoLayer::open(&path, (8, 4), None, &mut None).unwrap();
+    assert!(v.tick(Duration::ZERO));
+    let mut dst = vec![9u32; 8 * 4];
+    let row = |dst: &[u32], y: usize| dst[y * 8..(y + 1) * 8].to_vec();
+    v.compose(&mut dst, 8);
+    assert_eq!(row(&dst, 0), [0, 0, 0, 1, 2, 0, 0, 0], "no bounds");
+    // A frame of the picture's shape, at the left: filled.
+    v.set_bounds([0, 0, 2500, 10000]);
+    v.compose(&mut dst, 8);
+    for y in 0..4 {
+        assert_eq!(row(&dst, y), [1, 2, 0, 0, 0, 0, 0, 0], "row {y}");
+    }
+    let (src, at) = v.pixels_placed(i, (8, 4));
+    assert_eq!((src, at), ([3, 0, 2, 4], (0, 0, 2, 4)));
+    // The right half of the screen: in its middle.
+    v.set_bounds([5000, 0, 5000, 10000]);
+    v.compose(&mut dst, 8);
+    assert_eq!(row(&dst, 3), [0, 0, 0, 0, 0, 1, 2, 0]);
+    // The whole screen: the buffer as it is.
+    v.set_bounds([0, 0, 10000, 10000]);
+    let (src, at) = v.pixels_placed(i, (8, 4));
+    assert_eq!((src, at), ([0, 0, 8, 4], (0, 0, 8, 4)));
+}
+
 #[test]
 fn ui_blends_over_the_picture_only_where_it_paints() {
     let ring = Ring::create(4, 2, 2).unwrap();

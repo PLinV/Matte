@@ -25,13 +25,14 @@ impl VideoLayer {
             let new = self.gl_pixels != Some((slot, pts));
             self.gl_pixels = Some((slot, pts));
             let (w, h) = self.ring.size();
+            let (src, dst) = self.pixels_placed(slot, screen);
             if let Some(f) = self.ring.yuv_pixels(slot) {
                 // HDR for the shader to convert and tone-map, the
                 // subtitles a layer over it.
                 let (transfer, tone, peak) = f.hdr;
                 let draw = YuvDraw {
-                    src: [0, 0, w, h],
-                    dst: placed(self.bounds, (0, 0, w, h), screen),
+                    src,
+                    dst,
                     encoding: encoding(f.encoding),
                     full_range: f.full_range,
                     transfer,
@@ -64,7 +65,8 @@ impl VideoLayer {
             return c.draw(
                 screen,
                 Some(&Frame::Bgrx {
-                    dst: placed(self.bounds, (0, 0, w, h), screen),
+                    src,
+                    dst,
                     size: (w, h),
                     stride: self.ring.stride(),
                     pixels: self.ring.frame(slot),

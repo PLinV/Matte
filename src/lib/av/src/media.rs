@@ -322,23 +322,25 @@ impl Media {
     /// As [`Media::video`], except for HDR the shell tone-maps for an SDR
     /// screen ([`Media::set_shell_tone_map`]): left in Y'CbCr for it, and
     /// how to convert it returned. `dst` is as large either way (4 bytes a
-    /// pixel).
+    /// pixel). With it, where the picture is in `dst` (x, y, w, h): black
+    /// bars are around it.
     pub fn video_for_shell(
         &mut self,
         dst: &mut [u8],
         stride: usize,
-    ) -> Result<Option<ShellPixels>, String> {
+    ) -> Result<((i32, i32, u32, u32), Option<ShellPixels>), String> {
         let mut pf = RawPlaneFrame::default();
         let r = unsafe { tav_video_ex(self.t, dst.as_mut_ptr(), stride as c_int, &mut pf) };
         if r < 0 {
             return Err("can't convert the video frame".into());
         }
-        Ok(pf.hdr().map(|hdr| ShellPixels {
+        let yuv = pf.hdr().map(|hdr| ShellPixels {
             dst: pf.dst(),
             encoding: pf.encoding(),
             full_range: pf.full_range != 0,
             hdr,
-        }))
+        });
+        Ok((pf.dst(), yuv))
     }
 
     /// The last video frame for a display plane, kept alive in `hold`

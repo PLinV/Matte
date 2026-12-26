@@ -631,13 +631,14 @@ impl Pipeline {
         }
     }
 
-    /// The frame converted into `dst`; Some: left in Y'CbCr for the shell
-    /// to tone-map (see [`matte_av::Media::video_for_shell`]).
+    /// The frame converted into `dst`, and where the picture is in it;
+    /// Some: left in Y'CbCr for the shell to tone-map (see
+    /// [`matte_av::Media::video_for_shell`]).
     pub(super) fn video(
         &mut self,
         dst: &mut [u8],
         stride: usize,
-    ) -> Result<Option<matte_av::ShellPixels>, String> {
+    ) -> Result<((i32, i32, u32, u32), Option<matte_av::ShellPixels>), String> {
         self.v().ok_or("no video")?.video_for_shell(dst, stride)
     }
 

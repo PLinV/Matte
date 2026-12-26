@@ -138,7 +138,10 @@ pub struct Spare {
     ui_hdr: Vec<u32>,
 }
 
-// Scale both edges so adjoining rectangles round to the same pixel.
+/// Where the picture goes on the screen. `dst` is where the player fitted
+/// it to the whole screen; the app's bounds (ten-thousandths of the
+/// screen), if any, are a frame it is fitted in again: as large as fits,
+/// in its shape, centred.
 fn placed(
     bounds: Option<[u32; 4]>,
     dst: (i32, i32, u32, u32),
@@ -147,6 +150,7 @@ fn placed(
     let Some([x, y, w, h]) = bounds else {
         return dst;
     };
+    // Both edges are scaled so adjoining rectangles round to the same pixel.
     let axis = |p: u32, n: u32, sz: u32| {
         let edge = |v: u32| (v * sz + 5000) / 10000;
         let start = edge(p).min(sz.saturating_sub(1));
@@ -154,13 +158,19 @@ fn placed(
     };
     let (left, width) = axis(x, w, screen.0);
     let (top, height) = axis(y, h, screen.1);
-    // The player has already aspect-fitted the video to the full output.
-    let scale = |p: i32, n: u32, s: u32| (p as f64 * n as f64 / s as f64).round() as i32;
+    // `dst` has the picture's shape (its sample aspect included).
+    let (pw, ph) = (dst.2.max(1) as u64, dst.3.max(1) as u64);
+    let scale = |n: u32, by: u64, of: u64| ((n as u64 * by + of / 2) / of).max(1) as u32;
+    let (w, h) = if width as u64 * ph > height as u64 * pw {
+        (scale(height, pw, ph).min(width), height)
+    } else {
+        (width, scale(width, ph, pw).min(height))
+    };
     (
-        left as i32 + scale(dst.0, width, screen.0),
-        top as i32 + scale(dst.1, height, screen.1),
-        scale(dst.2 as i32, width, screen.0).max(1) as u32,
-        scale(dst.3 as i32, height, screen.1).max(1) as u32,
+        (left + (width - w) / 2) as i32,
+        (top + (height - h) / 2) as i32,
+        w,
+        h,
     )
 }
 
@@ -391,6 +401,27 @@ impl VideoLayer {
         new
     }
 
+    /// Slot `slot` of a pixel ring on a `screen`-sized target: what of the
+    /// buffer to draw, and where. The buffer is the whole screen, the bars
+    /// around the picture in it; in the app's bounds, only the picture.
+    fn pixels_placed(
+        &self,
+        slot: usize,
+        screen: (u32, u32),
+    ) -> ([u32; 4], (i32, i32, u32, u32)) {
+        let (w, h) = self.ring.size();
+        if self.bounds.is_none() {
+            return ([0, 0, w, h], (0, 0, w, h));
+        }
+        let p = self.ring.picture(slot);
+        let (x, y) = (
+            (p.0.max(0) as u32).min(w.saturating_sub(1)),
+            (p.1.max(0) as u32).min(h.saturating_sub(1)),
+        );
+        let src = [x, y, p.2.clamp(1, w - x), p.3.clamp(1, h - y)];
+        (src, placed(self.bounds, p, screen))
+    }
+
     /// The current frame with the UI over it, into `dst` (the screen,
     /// `stride` pixels a row). Each pixel of `dst` is written once and
     /// never read.
@@ -408,16 +439,22 @@ impl VideoLayer {
         let w = self.width.min(stride);
         let rows = self.height.min(dst.len() / stride.max(1));
         let n = vw.min(w);
-        let target = self.bounds.map(|b| {
-            let size = (self.width as u32, self.height as u32);
-            let (x, y, w, h) = placed(Some(b), (0, 0, size.0, size.1), size);
-            (x as usize, y as usize, w as usize, h as usize)
+        // In the app's bounds: the picture in the buffer, and its place.
+        let target = self.shown.filter(|_| self.bounds.is_some()).map(|i| {
+            let (src, (x, y, w, h)) =
+                self.pixels_placed(i, (self.width as u32, self.height as u32));
+            (
+                src.map(|v| v as usize),
+                [x as usize, y as usize, w as usize, h as usize],
+            )
         });
         for y in 0..rows {
             // The picture's row (none before the first frame, or below a
             // ring of another size during a mode change).
             let sy = match target {
-                Some((_, top, _, h)) if (top..top + h).contains(&y) => (y - top) * vh / h,
+                Some(([_, sy, _, sh], [_, top, _, h])) if (top..top + h).contains(&y) => {
+                    sy + (y - top) * sh / h
+                }
                 Some(_) => vh,
                 None => y,
             };
@@ -441,10 +478,10 @@ impl VideoLayer {
             let row = &mut self.row[..w];
             match src {
                 Some(s) if target.is_some() && n > 0 => {
-                    let (left, _, width, _) = target.unwrap();
+                    let ([sx, _, sw, _], [left, _, width, _]) = target.unwrap();
                     row.fill(0);
                     for (i, pixel) in row.iter_mut().skip(left).take(width).enumerate() {
-                        *pixel = s[i * n / width];
+                        *pixel = s[(sx + i * sw / width).min(n - 1)];
                     }
                 }
                 Some(s) => {

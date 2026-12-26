@@ -93,7 +93,10 @@ fn software_hdr_is_left_in_ycbcr_for_the_shell() {
         u32::from_le_bytes(px[(y * 1280 + x) * 4..][..4].try_into().unwrap())
     };
     // Not for the shell: BGRX, tone-mapped (the bars black: 0).
-    assert_eq!(m.video_for_shell(&mut px, 1280 * 4).unwrap(), None);
+    assert_eq!(
+        m.video_for_shell(&mut px, 1280 * 4).unwrap(),
+        ((0, 92, 1280, 536), None)
+    );
     assert_eq!(at(&px, 0, 0), 0);
     assert!(!m.info().details.tone_map.contains("shell"));
     m.set_shell_tone_map(true);
@@ -101,6 +104,7 @@ fn software_hdr_is_left_in_ycbcr_for_the_shell() {
     let p = m
         .video_for_shell(&mut px, 1280 * 4)
         .unwrap()
+        .1
         .expect("left for the shell");
     assert_eq!(p.dst, (0, 92, 1280, 536));
     assert_eq!((p.encoding, p.full_range), (YcbcrEncoding::Bt2020, false));
@@ -119,7 +123,10 @@ fn software_hdr_is_left_in_ycbcr_for_the_shell() {
     );
     // The TV in HDR10: as it is, 10-bit RGB, nobody tone-maps.
     m.set_hdr_output(Transfer::Pq);
-    assert_eq!(m.video_for_shell(&mut px, 1280 * 4).unwrap(), None);
+    assert_eq!(
+        m.video_for_shell(&mut px, 1280 * 4).unwrap(),
+        ((0, 92, 1280, 536), None)
+    );
     assert_eq!(m.info().details.tone_map, "");
 }
 

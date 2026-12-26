@@ -17,6 +17,13 @@ pub(super) struct Saved {
     viewport: [i32; 4],
 }
 
+/// `src` (x, y, w, h) of a texture of `size`, in texture coordinates.
+fn part(src: [u32; 4], size: (u32, u32)) -> [f32; 4] {
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let [x, y, sw, sh] = src.map(|v| v as f32);
+    [x / w, y / h, sw / w, sh / h]
+}
+
 impl Compositor {
     pub(super) unsafe fn save(&self) -> Saved {
         let gl = &self.gl;
@@ -224,6 +231,7 @@ impl Compositor {
         match frame {
             None => {}
             Some(Frame::Bgrx {
+                src,
                 dst,
                 size,
                 stride,
@@ -244,7 +252,8 @@ impl Compositor {
                 gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
                 let (x, y, w, h) = *dst;
                 gl.uniform_4_f32(p.loc[1].as_ref(), x as f32, y as f32, w as f32, h as f32);
-                gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 0.0, 1.0, 1.0);
+                let [x, y, w, h] = part(*src, *size);
+                gl.uniform_4_f32(p.loc[2].as_ref(), x, y, w, h);
                 gl.uniform_1_i32(p.loc[3].as_ref(), 0);
                 gl.uniform_1_f32(p.loc[4].as_ref(), 1.0);
                 es.quad(gl);
@@ -269,7 +278,8 @@ impl Compositor {
                 gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
                 let (x, y, w, h) = draw.dst;
                 gl.uniform_4_f32(p.loc[1].as_ref(), x as f32, y as f32, w as f32, h as f32);
-                gl.uniform_4_f32(p.loc[2].as_ref(), 0.0, 0.0, 1.0, 1.0);
+                let [x, y, w, h] = part(draw.src, *size);
+                gl.uniform_4_f32(p.loc[2].as_ref(), x, y, w, h);
                 gl.uniform_1_i32(p.loc[3].as_ref(), 0);
                 gl.uniform_1_i32(p.loc[4].as_ref(), 0);
                 gl.uniform_1_f32(p.loc[5].as_ref(), 1023.0);

@@ -115,8 +115,9 @@ method Events() -> (
 # The app's frame shows the video wherever it is transparent. Events says
 # where it is, with url "stream". One per app; the app on screen only.
 method OpenStream(video_fd: ?int, audio_fd: ?int, audio_offset_ms: int) -> ()
-# Rectangle in ten-thousandths of the stage. Only for the caller's own
-# stream. Requests dropped frame counts with subsequent progress reports.
+# Rectangle in ten-thousandths of the stage: the video is fitted in it,
+# in its own shape, and centred. Only for the caller's own stream.
+# Requests dropped frame counts with subsequent progress reports.
 method StreamBounds(x: int, y: int, w: int, h: int) -> ()
 method StreamPlay() -> ()
 method StreamPause() -> ()

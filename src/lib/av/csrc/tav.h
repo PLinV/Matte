@@ -254,8 +254,8 @@ int tav_video(tav *t, uint8_t *dst, int stride);
  * 10-bit Y'CbCr 4:4:4, Cb in the low bits, then Y, then Cr; the bars black
  * in its codes), its subtitles not drawn in (tav_subtitle_sig and
  * tav_subtitle_draw make them a layer), and `pf` says how to convert it
- * (encoding, range, transfer, curve, peak; dst_*: where the picture is).
- * pf->transfer 0: converted as tav_video does. Software decoding and the
+ * (encoding, range, transfer, curve, peak). pf->transfer 0: converted as
+ * tav_video does. pf->dst_*: where the picture is, either way. Software decoding and the
  * Pis' SAND frames (copied out first) get to the shell's shader this way. */
 int tav_video_ex(tav *t, uint8_t *dst, int stride, tav_plane_frame *pf);
 /* The last audio frame, converted; returns frames (valid until the next call). */

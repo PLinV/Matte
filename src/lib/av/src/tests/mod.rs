@@ -353,6 +353,31 @@ fn tone_curves() {
     assert!((c(ToneMapping::Natural, 100.0, 203.0) - 100.0 / 203.0).abs() < 1e-9);
 }
 
+/// Where the picture is in the pixels: as large as fits the screen, in its
+/// own shape, which the shell keeps where an app places its video.
+#[test]
+fn says_where_the_picture_is() {
+    for (name, size, sar, picture) in [
+        ("portrait.mkv", "360x640", "1", (656, 0, 608, 1080)),
+        ("square.mkv", "320x320", "1", (420, 0, 1080, 1080)),
+        ("wide.mkv", "640x360", "1", (0, 0, 1920, 1080)),
+        // Anamorphic: 720x576 shown at 16:9, 360x360 at 1:2.
+        ("pal.mkv", "720x576", "64/45", (0, 0, 1920, 1080)),
+        ("tall.mkv", "360x360", "1/2", (690, 0, 540, 1080)),
+    ] {
+        let input = format!("testsrc2=size={size}:rate=25:duration=0.2,setsar={sar}");
+        let Some(path) = clip(name, &[&input], &["-c:v", "ffv1"]) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+        m.set_video_output(1920, 1080);
+        while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+        let mut px = vec![0u8; 1920 * 1080 * 4];
+        let (at, yuv) = m.video_for_shell(&mut px, 1920 * 4).unwrap();
+        assert_eq!((at, yuv), (picture, None), "{name}");
+    }
+}
+
 #[test]
 fn tone_maps_hdr_frames() {
     // Grey at PQ 0.58 (diffuse white, 203 nits) in BT.2020, 10-bit.
