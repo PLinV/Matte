@@ -83,9 +83,14 @@ impl Host for KmsHost {
             return Ok(());
         }
         let r = d.set_mode(target).map_err(|e| e.to_string());
+        drop(d);
+        // The screen shows nothing until a frame is drawn, and an app's
+        // still page draws none by itself.
+        self.redraw_all.set(true);
         if let Some(v) = self.video.borrow_mut().as_mut() {
             v.display_reset();
         }
+        self.ui.window().request_redraw();
         r
     }
 
