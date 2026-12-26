@@ -13,9 +13,10 @@ says where the work differed from the plan.
   `matte-settings`' `labels.rs` and `errors.rs` (ADR 0062) and some
   daemons (netd's Wi-Fi/VPN replies, btd's pairing advice) produce the
   strings the viewer reads.
-- Fonts already cover Latin, Cyrillic, Greek and CJK (Inter, Space
-  Grotesk, Noto Sans CJK fallback in `src/lib/app/src/fonts.rs`). No
-  right-to-left script is drawn anywhere.
+- Fonts already cover Latin, Cyrillic, Greek, CJK and Arabic (Inter, Space
+  Grotesk, Noto Sans CJK and Noto Sans Arabic fallbacks in
+  `src/lib/app/src/fonts.rs`). Arabic is for names (songs, files): no
+  screen is mirrored.
 - Keyboard layouts exist (`keyboard_layout` in settings.toml, `TextMap` in
   `matte-input`), separate from any notion of language.
 - Slint is pinned at 1.19.1, which has `@tr()` with plurals and contexts
@@ -180,8 +181,8 @@ tens of KB per language per program, measured in step 2's commit.
 - The TV's menu language as setup's default (CEC Get Menu Language).
 - Time zone and country names, which come from tzdata in English.
 
-- Right-to-left (Arabic, Hebrew): Slint layout mirroring, a Noto Arabic /
-  Hebrew fallback in `fonts.rs`, bidi text in the player's subtitles.
+- Right-to-left (Arabic, Hebrew): Slint layout mirroring, a Noto Hebrew
+  fallback in `fonts.rs` (Arabic has one), bidi text in the player's subtitles.
 - Preferred audio and subtitle languages derived from the UI language
   (ADR 0062-starting-tracks lets apps choose; a default could follow the
   system language).

@@ -1,6 +1,7 @@
 source "$BR2_EXTERNAL_MATTE_PATH/package/matte/Config.in"
 source "$BR2_EXTERNAL_MATTE_PATH/package/bluez-btvirt/Config.in"
 source "$BR2_EXTERNAL_MATTE_PATH/package/libldac/Config.in"
+source "$BR2_EXTERNAL_MATTE_PATH/package/noto-sans-arabic/Config.in"
 source "$BR2_EXTERNAL_MATTE_PATH/package/noto-sans-cjk/Config.in"
 source "$BR2_EXTERNAL_MATTE_PATH/package/libdvdread-nocss/Config.in"
 source "$BR2_EXTERNAL_MATTE_PATH/package/nvidia-gpu/Config.in"

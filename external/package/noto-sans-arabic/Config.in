@@ -1,0 +1,8 @@
+config BR2_PACKAGE_NOTO_SANS_ARABIC
+	bool "noto-sans-arabic"
+	help
+	  Noto Sans Arabic, medium weight: the Arabic script, which the
+	  UI's own fonts (Inter, Space Grotesk) and Noto Sans CJK don't
+	  have. 140 KB (SIL Open Font License).
+
+	  https://github.com/notofonts/arabic

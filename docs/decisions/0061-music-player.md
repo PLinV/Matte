@@ -80,8 +80,10 @@ built on `matte-app` fall back to (`matte_app::fonts`), for Cyrillic, Greek
 and signs (♪) that Space Grotesk lacks too. It is mapped from its file, not
 built into each program. It has one shape for each Chinese character, the
 simplified Chinese one: some Japanese and traditional ones look a little
-foreign. Arabic, Hebrew, Thai and Indic scripts still have no font, nor do
-text subtitles get this one.
+foreign. Arabic has Noto Sans Arabic (one weight, 140 KB), loaded the same
+way; its letters join and run right to left within a line, the screens stay
+left to right. Hebrew, Thai and Indic scripts still have no font, nor do
+text subtitles get these.
 
 ## No gap between pieces
 
