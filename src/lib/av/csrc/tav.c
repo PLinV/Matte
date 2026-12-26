@@ -889,6 +889,9 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
     t->start_us = t->fmt->start_time != AV_NOPTS_VALUE ? t->fmt->start_time : 0;
     t->vi = av_find_best_stream(t->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
     t->ai = av_find_best_stream(t->fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+    /* What the caller knows beats a guess (IVF only has a time base). */
+    if (t->vi >= 0 && o->fps_num > 0 && o->fps_den > 0)
+        t->fmt->streams[t->vi]->avg_frame_rate = (AVRational){o->fps_num, o->fps_den};
     if (t->vi < 0)
         t->vi = -1;
     if (t->ai < 0)

@@ -152,7 +152,8 @@ pub struct SourceSpec {
     /// Added to its times: the source starts this late (negative: early).
     #[serde(default)]
     pub offset_ms: i64,
-    /// The frame rate of raw video, which has no timestamps (default 25).
+    /// The frame rate of raw video, which has no timestamps (default 25),
+    /// or of video in a container that doesn't say it (IVF).
     #[serde(default)]
     pub frame_rate: Option<(u32, u32)>,
 }

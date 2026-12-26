@@ -106,6 +106,9 @@ method Events() -> (
   error: ?string
 )
 
+# Frames per second, as a fraction: 24000/1001 is 23.976. 1 to 240.
+type FrameRate (num: int, den: int)
+
 # A stream the app feeds and controls, played
 # under its UI (Starboard's punch-out). The app downloads and demuxes; the
 # player only decodes and shows. video_fd and audio_fd are the indices,
@@ -114,7 +117,15 @@ method Events() -> (
 # starts on the video's timeline. It opens paused: StreamPlay starts it.
 # The app's frame shows the video wherever it is transparent. Events says
 # where it is, with url "stream". One per app; the app on screen only.
-method OpenStream(video_fd: ?int, audio_fd: ?int, audio_offset_ms: int) -> ()
+# frame_rate: the video's, which IVF doesn't say. Given, the TV's refresh
+# rate follows it as for a video the player opens itself (the viewer's
+# settings decide): for a video that fills the screen, not a preview.
+method OpenStream(
+  video_fd: ?int,
+  audio_fd: ?int,
+  audio_offset_ms: int,
+  frame_rate: ?FrameRate
+) -> ()
 # Rectangle in ten-thousandths of the stage: the video is fitted in it,
 # in its own shape, and centred. Only for the caller's own stream.
 # Requests dropped frame counts with subsequent progress reports.

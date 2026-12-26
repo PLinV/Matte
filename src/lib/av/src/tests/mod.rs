@@ -1067,6 +1067,33 @@ fn subtitle_sources_come_and_go_with_an_offset() {
     );
 }
 
+/// IVF has a time base and no frame rate: the one the caller gives is the
+/// video's (an app's, `OpenStream`), and its times stay the file's.
+#[test]
+fn the_frame_rate_given_is_the_videos() {
+    let Some(v) = clip(
+        "rate.ivf",
+        &["testsrc2=size=320x240:rate=25:duration=1"],
+        &["-c:v", "libvpx-vp9", "-deadline", "realtime", "-f", "ivf"],
+    ) else {
+        return;
+    };
+    let o = OpenOptions {
+        format: Some("ivf".into()),
+        frame_rate: Some((24000, 1001)),
+        audio: false,
+        ..Default::default()
+    };
+    let mut m = Media::open_with(v.to_str().unwrap(), &o).unwrap();
+    assert_eq!(m.info().fps, (24000, 1001));
+    m.set_video_output(320, 240);
+    let mut last = None;
+    while let Ok(Frame::Video(p)) = m.next_frame() {
+        last = p;
+    }
+    assert_eq!(last, Some(960_000));
+}
+
 #[test]
 fn raw_streams_open_with_a_format_and_a_frame_rate() {
     // Video and sound as separate raw streams, no container.

@@ -169,6 +169,28 @@ pub struct OpenStream {
     #[serde(default)]
     pub audio_fd: Option<i64>,
     pub audio_offset_ms: i64,
+    /// The video's, for the TV's refresh rate to follow it. Left out, not
+    /// null: systems older than it refuse the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<FrameRate>,
+}
+
+/// Frames per second, as a fraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameRate {
+    pub num: i64,
+    pub den: i64,
+}
+
+impl FrameRate {
+    /// The fraction, if it is a rate videos have: 1 to 240 a second.
+    pub fn valid(self) -> Option<(u32, u32)> {
+        let (num, den) = (u32::try_from(self.num).ok()?, u32::try_from(self.den).ok()?);
+        let max = i32::MAX as u32;
+        let rate = f64::from(num) / f64::from(den);
+        (num <= max && den <= max && (1.0..=240.0).contains(&rate)).then_some((num, den))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

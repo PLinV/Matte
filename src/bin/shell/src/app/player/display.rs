@@ -9,17 +9,14 @@ impl Shell {
     /// `matte-playback`'s): the notes say what happened. The rate and the
     /// signal change together, so the TV resyncs once; frames are made for
     /// the signal it gets.
-    pub(super) fn apply_display_plan(&mut self, plan: DisplayPlan) {
+    pub(in crate::app) fn apply_display_plan(&mut self, plan: DisplayPlan, info: &MediaInfo) {
         use matte_display::hdr::{Eotf, Mastering};
         self.player.linger_secs = Some(plan.linger_secs);
-        let Some(info) = self.player.info.clone() else {
-            return;
-        };
         self.player.display_note = plan.rate_note;
         self.player.signal_note = plan.signal_note;
         if info.width > 0 {
             if let Some(v) = plan.vrr {
-                self.start_vrr(&info, v);
+                self.start_vrr(info, v);
             }
             let hdr = plan.hdr.map(|h| {
                 let eotf = if h.signal == DynamicRange::Hlg {
@@ -46,11 +43,35 @@ impl Shell {
                 .host
                 .switch_output(mode, hdr.as_ref().map(|(e, m, _)| (*e, *m)));
             if let Some(mode) = mode {
-                self.mode_switched(&info, mode, m);
+                self.mode_switched(info, mode, m);
             }
             self.player.signal =
-                self.hdr_switched(&info, hdr.as_ref().map(|(_, _, name)| name.as_str()), h);
+                self.hdr_switched(info, hdr.as_ref().map(|(_, _, name)| name.as_str()), h);
             self.send_output();
+        }
+    }
+
+    /// The video the display was switched for is over: back to what the
+    /// menus use, the refresh rate after a moment.
+    pub(in crate::app) fn display_left(&mut self) {
+        if self.hdr_on {
+            // Menus are SDR: the TV goes back at once.
+            if let Err(e) = self.host.set_hdr(None) {
+                log::warn!("display: can't go back to SDR: {e}");
+            }
+            self.hdr_on = false;
+        }
+        if self.vrr_on {
+            // No blackout to avoid: back to the fixed refresh rate at once.
+            if let Err(e) = self.set_vrr(false) {
+                log::warn!("display: can't turn VRR off: {e}");
+            }
+            self.vrr_on = false;
+        }
+        if self.mode_switched {
+            // Stay in the playback mode for a moment: the next episode may start.
+            let linger = self.player.linger_secs.unwrap_or(8);
+            self.revert_mode_at = Some(Instant::now() + Duration::from_secs(linger as u64));
         }
     }
 

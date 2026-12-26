@@ -125,7 +125,12 @@ fn player_matches_its_idl() {
         video_fd: Some(0),
         audio_fd: Some(1),
         audio_offset_ms: 0,
+        frame_rate: Some(FrameRate { num: 25, den: 1 }),
     };
+    assert_eq!(
+        keys(&open.frame_rate.unwrap()),
+        set(i.type_fields("FrameRate").unwrap())
+    );
     check_method(&i, OPEN_STREAM, &open, &Empty {});
     check_method(
         &i,

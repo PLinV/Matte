@@ -20,6 +20,11 @@
   so audio is not cut while the TV resyncs.
 * After a video ends the shell stays in the playback mode for
   `linger_secs` (8 s) so a queue of episodes blanks the TV once.
+* Video an app feeds the player itself (`OpenStream`, decision 0040) is
+  matched the same way when the app gives its frame rate. It gives it for a
+  video that fills the screen only: a preview in a page must not blank the
+  TV. Without a rate the display stays as it is. A new stream (a seek)
+  keeps the mode, and the UI's comes back after the same linger.
 
 Code: `src/lib/display/src/modes.rs` (tested); the choice is the Video Playback
 API's (`src/lib/playback/src/display.rs`), the shell does the switch

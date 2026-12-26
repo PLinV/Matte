@@ -34,6 +34,9 @@ pub(super) struct AppStream {
     video: bool,
     bounds: Option<[u32; 4]>,
     position_ms: u64,
+    /// The app gave the video's frame rate: the display follows it.
+    pub(super) follow_rate: bool,
+    info: Option<MediaInfo>,
 }
 
 impl AppStream {
@@ -49,6 +52,8 @@ impl AppStream {
             video: true,
             bounds: None,
             position_ms: 0,
+            follow_rate: false,
+            info: None,
         }
     }
 
@@ -72,11 +77,13 @@ pub(super) fn stream_input(
     video: Option<&str>,
     audio: Option<&str>,
     audio_offset_ms: i64,
+    frame_rate: Option<(u32, u32)>,
 ) -> PlayerInput {
     PlayerInput::Custom(CustomInput {
         live: true,
         video: video.map(|v| SourceSpec {
             format: Some("ivf".into()),
+            frame_rate,
             ..SourceSpec::new(v)
         }),
         audio: audio
@@ -108,7 +115,8 @@ impl Shell {
                 video,
                 audio,
                 audio_offset_ms,
-            } => self.stream_start(generation, top, video, audio, audio_offset_ms),
+                frame_rate,
+            } => self.stream_start(generation, top, (video, audio), audio_offset_ms, frame_rate),
             StreamRequest::Bounds { rect } => {
                 if let Some(s) = self
                     .app_stream
@@ -159,9 +167,9 @@ impl Shell {
         &mut self,
         generation: u64,
         top: bool,
-        video: Option<String>,
-        audio: Option<String>,
+        (video, audio): (Option<String>, Option<String>),
         audio_offset_ms: i64,
+        frame_rate: Option<(u32, u32)>,
     ) {
         let paths: Vec<String> = video.iter().chain(audio.iter()).cloned().collect();
         let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
@@ -188,10 +196,19 @@ impl Shell {
             video.is_some(),
             audio.is_some()
         );
+        if frame_rate.is_some() {
+            // The rate the one before left may be this one's too (a seek).
+            self.revert_mode_at = None;
+        }
         // Full screen, as the player screen asks: planes or the GPU.
         self.send_output();
         self.services.player(PlayerCommand::Open {
-            input: stream_input(video.as_deref(), audio.as_deref(), audio_offset_ms),
+            input: stream_input(
+                video.as_deref(),
+                audio.as_deref(),
+                audio_offset_ms,
+                frame_rate,
+            ),
             start_ms: 0,
             title,
             muted: false,
@@ -205,6 +222,8 @@ impl Shell {
             video: false,
             bounds: None,
             position_ms: 0,
+            follow_rate: frame_rate.is_some(),
+            info: None,
         });
     }
 
@@ -220,6 +239,7 @@ impl Shell {
         self.player.state = None;
         let refs: Vec<&str> = s.paths.iter().map(String::as_str).collect();
         stream_pipes::remove(&refs);
+        self.display_left();
         if !replaced {
             self.host.video(None);
             if let Some(ui) = self.ui.upgrade() {
@@ -271,10 +291,23 @@ impl Shell {
             return false;
         };
         match ev {
-            PlayerEvent::DisplayPlan { title, .. } if *title == s.title => {
-                // No mode switch, no HDR: it plays as the screen is.
+            PlayerEvent::Opened { info, title } if *title == s.title => {
+                s.info = Some(info.clone());
+            }
+            PlayerEvent::DisplayPlan { plan, title } if *title == s.title => {
                 s.opened = true;
-                if s.playing {
+                let playing = s.playing;
+                // The refresh rate follows a video whose rate the app gave.
+                // No HDR: the app draws its UI over it.
+                if let Some(info) = s.info.take().filter(|_| s.follow_rate) {
+                    let plan = DisplayPlan {
+                        hdr: None,
+                        ..plan.clone()
+                    };
+                    self.apply_display_plan(plan, &info);
+                }
+                // Only now: TVs blank while they resync.
+                if playing {
                     self.services.player(PlayerCommand::Play);
                 }
             }
@@ -355,15 +388,19 @@ mod tests {
 
     #[test]
     fn the_stream_is_ivf_video_and_adts_sound_on_one_timeline() {
-        let PlayerInput::Custom(c) =
-            stream_input(Some("/run/matte/v.ivf"), Some("/run/matte/a.aac"), 40)
-        else {
+        let PlayerInput::Custom(c) = stream_input(
+            Some("/run/matte/v.ivf"),
+            Some("/run/matte/a.aac"),
+            40,
+            Some((25, 1)),
+        ) else {
             panic!("custom");
         };
         assert!(c.live);
         let v = c.video.unwrap();
         assert_eq!(v.uri, "/run/matte/v.ivf");
         assert_eq!(v.format.as_deref(), Some("ivf"));
+        assert_eq!(v.frame_rate, Some((25, 1)));
         assert_eq!(c.audio.len(), 1);
         assert_eq!(c.audio[0].source.format.as_deref(), Some("aac"));
         assert_eq!(c.audio[0].source.offset_ms, 40);
@@ -371,7 +408,7 @@ mod tests {
 
     #[test]
     fn sound_alone_has_no_video_source() {
-        let PlayerInput::Custom(c) = stream_input(None, Some("/a.aac"), 0) else {
+        let PlayerInput::Custom(c) = stream_input(None, Some("/a.aac"), 0, None) else {
             panic!("custom");
         };
         assert!(c.video.is_none());

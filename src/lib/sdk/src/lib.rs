@@ -388,11 +388,45 @@ impl App {
         audio: Option<BorrowedFd>,
         audio_offset_ms: i64,
     ) -> Result<(), Error> {
+        self.open_stream_with(video, audio, audio_offset_ms, None)
+    }
+
+    /// [`App::open_stream`] for a video that fills the screen, with its
+    /// frame rate (24000/1001 as `(24000, 1001)`): the TV's refresh rate
+    /// follows it, as the viewer set. A system older than this plays it at
+    /// the rate the TV is at.
+    pub fn open_stream_at(
+        &self,
+        video: BorrowedFd,
+        audio: Option<BorrowedFd>,
+        audio_offset_ms: i64,
+        (num, den): (u32, u32),
+    ) -> Result<(), Error> {
+        let rate = player::FrameRate {
+            num: num.into(),
+            den: den.into(),
+        };
+        match self.open_stream_with(Some(video), audio, audio_offset_ms, Some(rate)) {
+            Err(CallError::Remote(f)) if f == rpc::Fault::invalid_parameter("`frame_rate`") => {
+                self.open_stream(Some(video), audio, audio_offset_ms)
+            }
+            r => r,
+        }
+    }
+
+    fn open_stream_with(
+        &self,
+        video: Option<BorrowedFd>,
+        audio: Option<BorrowedFd>,
+        audio_offset_ms: i64,
+        frame_rate: Option<player::FrameRate>,
+    ) -> Result<(), Error> {
         let fds: Vec<BorrowedFd> = video.into_iter().chain(audio).collect();
         let req = matte_api::player::OpenStream {
             video_fd: video.map(|_| 0),
             audio_fd: audio.map(|_| if video.is_some() { 1 } else { 0 }),
             audio_offset_ms,
+            frame_rate,
         };
         let mut c = connect("player")?;
         rpc::call::<_, Empty>(&mut c, matte_api::player::OPEN_STREAM, &req, &fds).map(|_| ())

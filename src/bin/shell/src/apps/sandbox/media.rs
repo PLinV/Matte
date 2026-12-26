@@ -142,6 +142,13 @@ fn open_stream(
     mut fds: Vec<std::os::fd::OwnedFd>,
     generation: u64,
 ) -> Result<matte_ipc::app::StreamRequest, Fault> {
+    let frame_rate = match p.frame_rate {
+        Some(r) => Some(
+            r.valid()
+                .ok_or_else(|| Fault::invalid_parameter("`frame_rate`"))?,
+        ),
+        None => None,
+    };
     let mut take = |i: Option<i64>| -> Result<Option<std::os::fd::OwnedFd>, Fault> {
         match i {
             None => Ok(None),
@@ -183,6 +190,7 @@ fn open_stream(
         video: pipes.video,
         audio: pipes.audio,
         audio_offset_ms: p.audio_offset_ms,
+        frame_rate,
     })
 }
 

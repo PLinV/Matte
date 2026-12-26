@@ -122,6 +122,9 @@ pub enum StreamRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         audio: Option<String>,
         audio_offset_ms: i64,
+        /// The video's frame rate, for the TV's refresh rate to follow it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame_rate: Option<(u32, u32)>,
     },
     /// Top-left and size, in ten-thousandths of the stage.
     Bounds {

@@ -356,25 +356,7 @@ impl Shell {
         self.player.timeshift = None;
         self.live_stopped();
         self.nav.leave_player();
-        if self.hdr_on {
-            // Menus are SDR: the TV goes back at once.
-            if let Err(e) = self.host.set_hdr(None) {
-                log::warn!("display: can't go back to SDR: {e}");
-            }
-            self.hdr_on = false;
-        }
-        if self.vrr_on {
-            // No blackout to avoid: back to the fixed refresh rate at once.
-            if let Err(e) = self.set_vrr(false) {
-                log::warn!("display: can't turn VRR off: {e}");
-            }
-            self.vrr_on = false;
-        }
-        if self.mode_switched {
-            // Stay in the playback mode for a moment: the next episode may start.
-            let linger = self.player.linger_secs.unwrap_or(8);
-            self.revert_mode_at = Some(Instant::now() + Duration::from_secs(linger as u64));
-        }
+        self.display_left();
     }
 
     pub(super) fn player_event(&mut self, ev: PlayerEvent) {
@@ -407,11 +389,12 @@ impl Shell {
             // What the display should do for it, decided by the playback:
             // done here, which owns the display.
             PlayerEvent::DisplayPlan { plan, title } => {
-                if title != self.player.title || self.player.info.is_none() || !self.title_wanted()
-                {
+                let info = self.player.info.clone();
+                let Some(info) = info.filter(|_| title == self.player.title && self.title_wanted())
+                else {
                     return;
-                }
-                self.apply_display_plan(plan);
+                };
+                self.apply_display_plan(plan, &info);
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
             }
