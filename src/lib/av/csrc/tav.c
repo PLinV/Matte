@@ -709,7 +709,8 @@ static int open_codec(struct tav *t, AVStream *st, const AVCodec *codec, AVCodec
              * the frames a display plane holds (TAV_MAX_HELD at most, the
              * player's ring uses fewer) while the next ones decode. */
             c->extra_hw_frames = 2 + 8;
-            t->hw_active = 1;
+            /* A software-only decoder (dav1d) never asks get_hw_format. */
+            t->hw_active = may_decode_on(codec, t->be->device);
         }
     }
     r = avcodec_open2(c, codec, NULL);
