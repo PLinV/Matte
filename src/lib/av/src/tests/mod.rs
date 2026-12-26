@@ -1296,3 +1296,60 @@ fn seeks_to_a_frame_decoded_whole() {
 }
 
 mod gpu;
+
+#[test]
+fn hdr_on_a_pipe_keeps_the_first_keyframe() {
+    let Some(path) = clip(
+        "pipe.ivf",
+        &["testsrc2=size=640x360:rate=60:duration=2"],
+        &[
+            "-c:v",
+            "libaom-av1",
+            "-cpu-used",
+            "8",
+            "-threads",
+            "4",
+            "-crf",
+            "22",
+            "-usage",
+            "realtime",
+            "-pix_fmt",
+            "yuv420p10le",
+            "-bsf:v",
+            "av1_metadata=color_primaries=9:transfer_characteristics=16:matrix_coefficients=9",
+            "-g",
+            "120",
+        ],
+    ) else {
+        return;
+    };
+    struct Pipe(std::io::Cursor<Vec<u8>>);
+    impl Source for Pipe {
+        fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+            std::io::Read::read(&mut self.0, buf).map_err(|e| e.to_string())
+        }
+        fn position(&self) -> u64 {
+            self.0.position()
+        }
+        fn seekable(&self) -> bool {
+            false
+        }
+        fn seek(&mut self, _: u64) {
+            unreachable!()
+        }
+        fn size(&self) -> Option<u64> {
+            None
+        }
+        fn error(&self) -> Option<String> {
+            None
+        }
+    }
+    let pipe = Pipe(std::io::Cursor::new(std::fs::read(path).unwrap()));
+    let mut m = Media::open_source(Box::new(pipe), false).unwrap();
+    assert_eq!(m.info().transfer, Transfer::Pq);
+    assert_eq!(m.next_frame().unwrap(), Frame::Video(Some(0)));
+    for _ in 1..120 {
+        assert!(matches!(m.next_frame().unwrap(), Frame::Video(_)));
+    }
+    assert!(matches!(m.next_frame().unwrap(), Frame::End));
+}

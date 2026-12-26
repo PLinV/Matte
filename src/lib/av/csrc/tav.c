@@ -757,6 +757,10 @@ static void after_seek(tav *t, int64_t us);
 /* HDR video whose container carries no mastering metadata (it is in the
  * HEVC SEI): decode the first frame for it, then go back to the start. */
 static void probe_hdr_metadata(tav *t) {
+    /* Seeking after the probe discards buffered packets even when the
+     * seek fails. A pipe cannot supply those references a second time. */
+    if (!t->fmt->pb || !(t->fmt->pb->seekable & AVIO_SEEKABLE_NORMAL))
+        return;
     if (t->vi < 0)
         return;
     const AVCodecParameters *p = t->fmt->streams[t->vi]->codecpar;

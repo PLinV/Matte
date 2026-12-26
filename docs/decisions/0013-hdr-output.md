@@ -16,8 +16,9 @@ commit the kernel may turn into a mode set):
 - `HDR_OUTPUT_METADATA`: a static metadata type 1 infoframe (CTA-861-G)
   with the EOTF (ST 2084 or HLG) and the content's mastering display
   (ST 2086) and light levels (MaxCLL, MaxFALL), from the container or,
-  when it has none, from the first frame's SEI (the player decodes it at
-  open, then rewinds); zeros (unknown) when there are none at all;
+  when it has none and the input is seekable, from the first frame's SEI
+  (the player decodes it at open, then rewinds). On a pipe, reading ahead
+  would lose packets. Missing values are sent as zeros (unknown);
 - new scanout buffers in XRGB2101010.
 
 Going back restores `max bpc`, `Colorspace` Default, no metadata, and
