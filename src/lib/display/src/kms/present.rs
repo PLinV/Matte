@@ -58,15 +58,22 @@ impl KmsDisplay {
     }
 
     /// When the next refresh starts, from the last page flip: a frame
-    /// picked now is shown then. None until a flip happened (or without
-    /// page flips).
-    pub fn next_vblank(&self) -> Option<std::time::Instant> {
+    /// picked now is shown then: the refresh after it if a frame is still
+    /// on its way ([`Self::present_gpu_ahead`]). None until a flip happened
+    /// (or without page flips).
+    pub fn next_vblank(&mut self) -> Option<std::time::Instant> {
+        if self.ahead.is_some() && self.read_flip(Duration::ZERO).unwrap_or(false) {
+            self.landed();
+        }
         let last = self.last_flip?;
         let period = std::time::Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
         let now = std::time::Instant::now();
         let mut t = last + period;
         // Too close to make it: the one after.
         while t < now + std::time::Duration::from_millis(1) {
+            t += period;
+        }
+        if self.ahead.is_some() {
             t += period;
         }
         Some(t)
@@ -261,6 +268,7 @@ impl KmsDisplay {
     /// waits for it before the flip. Without one, the kernel's implicit
     /// fences on the buffer do.
     pub fn present_gpu(&mut self, b: &GpuBuffer, fence: Option<BorrowedFd<'_>>) -> io::Result<()> {
+        self.land()?;
         let fb = self.gpu_fb(b, false)?;
         let atomic = match (fence, &self.primary) {
             (Some(f), Some(p)) if !self.in_planes => Some(p.flip(fb, f)),
@@ -299,6 +307,51 @@ impl KmsDisplay {
         Ok(())
     }
 
+    /// [`Self::present_gpu`] without waiting until `b` is on screen, only
+    /// until the frame before it is: the caller prepares the next frame
+    /// meanwhile, which video needs where uploading a frame and drawing it
+    /// take most of a refresh one after the other. The buffer it replaces
+    /// is given back once `b` is on screen. Needs the display to take the
+    /// fence itself; else, as `present_gpu`.
+    pub fn present_gpu_ahead(
+        &mut self,
+        b: &GpuBuffer,
+        fence: Option<BorrowedFd<'_>>,
+    ) -> io::Result<()> {
+        let (Some(f), false, true) = (fence, self.in_planes, self.primary.is_some()) else {
+            return self.present_gpu(b, fence);
+        };
+        self.land()?;
+        let fb = self.gpu_fb(b, false)?;
+        let req = self.primary.as_ref().expect("checked above").flip(fb, f);
+        if self.atomic_commit(req).is_err() {
+            // Tried again there, and what else to do if it fails again.
+            return self.present_gpu(b, fence);
+        }
+        self.ahead = Some(self.gpu_front.replace(b.key));
+        self.dumb_stale = true;
+        self.prev_damage.clear();
+        Ok(())
+    }
+
+    /// Wait until the frame presented ahead, if any, is on screen. Before
+    /// anything else is committed or let go of.
+    pub(super) fn land(&mut self) -> io::Result<()> {
+        if self.ahead.is_some() {
+            let r = self.wait_flip();
+            self.landed();
+            r?;
+        }
+        Ok(())
+    }
+
+    /// The frame presented ahead is on screen: the one before it isn't.
+    fn landed(&mut self) {
+        if let Some(Some(old)) = self.ahead.take() {
+            self.released.push(old);
+        }
+    }
+
     /// The framebuffer of a buffer the GPU drew, made the first time
     /// (`alpha`: kept, for the UI plane; else shown as opaque).
     pub(super) fn gpu_fb(&mut self, b: &GpuBuffer, alpha: bool) -> io::Result<framebuffer::Handle> {
@@ -328,6 +381,7 @@ impl KmsDisplay {
     /// The caller let go of these GPU buffers: their framebuffers go (none
     /// of them is on screen).
     pub fn forget_gpu_keys(&mut self, keys: &[u64]) {
+        let _ = self.land();
         let on = [self.gpu_front, self.ui_gpu_front];
         self.gpu_fbs.retain(|(k, fb)| {
             if !keys.contains(k) || on.contains(&Some(*k)) {
@@ -347,6 +401,7 @@ impl KmsDisplay {
     /// The caller let go of its GPU buffers (a new size): their
     /// framebuffers go, but for the one on screen, if any.
     pub fn forget_gpu_buffers(&mut self) {
+        let _ = self.land();
         let on = [self.gpu_front, self.ui_gpu_front];
         self.gpu_fbs.retain(|(k, fb)| {
             if on.contains(&Some(*k)) {
@@ -388,6 +443,7 @@ impl KmsDisplay {
     /// the commit isn't refused as busy (and that event isn't taken for the
     /// next flip's).
     pub(super) fn settle_flip(&mut self) {
+        let _ = self.land();
         if self.flip_pending && !self.read_flip(FLIP_WAIT).unwrap_or(false) {
             log::debug!("display: the late page flip is still pending");
         }

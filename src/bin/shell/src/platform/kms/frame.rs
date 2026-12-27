@@ -119,10 +119,11 @@ impl Kms {
     /// How far ahead the frame due is: when the next refresh starts (from
     /// the last page flip); without flips, half a refresh from now.
     fn lead(&self) -> Duration {
-        let d = self.display.borrow();
+        let mut d = self.display.borrow_mut();
+        let half = Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0));
         d.next_vblank()
             .map(|t| t.saturating_duration_since(Instant::now()))
-            .unwrap_or_else(|| Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0)))
+            .unwrap_or(half)
     }
 
     /// The frame of the video layer due at the coming refresh, with the UI
@@ -203,7 +204,11 @@ impl Kms {
                 let shown = if signal != 0 {
                     g.present_post(&mut disp, Post::Screen { signal }, Under::Video)
                 } else {
-                    match g.render_composed_and_present(&mut disp) {
+                    // Only the video changed: the next frame is prepared
+                    // while this one waits for the screen. With the UI,
+                    // apps are told theirs is on screen: it must be.
+                    let ahead = new && !(wanted || fresh || resized);
+                    match g.render_composed_and_present(&mut disp, ahead) {
                         Ok(()) => true,
                         Err(e) => {
                             log::warn!("gpu: the display can't show the GPU's buffers ({e}); reading frames back");

@@ -214,8 +214,11 @@ pub struct Compositor {
     yuv_external: Option<Program>,
     ui: Program,
     /// The CPU's frames, subtitles, the UI for the final pass: textures of
-    /// the screen's size.
-    frame: ScreenTexture,
+    /// the screen's size. Two for the frames, in turn: uploading into the
+    /// one the GPU still draws the frame before from would wait for it.
+    frames: [ScreenTexture; 2],
+    /// The one of `frames` drawn last.
+    frame: usize,
     subs: ScreenTexture,
     ui_frame: ScreenTexture,
     /// Textures of surfaces let go of: deleted when the context is current.
@@ -316,7 +319,8 @@ impl Compositor {
             yuv,
             yuv_external,
             ui,
-            frame: None,
+            frames: [None, None],
+            frame: 0,
             subs: None,
             ui_frame: None,
             dead: Vec::new(),
@@ -523,7 +527,12 @@ impl Drop for Compositor {
             for t in self.dead.drain(..) {
                 gl.delete_texture(t);
             }
-            for (t, _, _) in [self.frame.take(), self.subs.take(), self.ui_frame.take()]
+            for (t, _, _) in [
+                self.frames[0].take(),
+                self.frames[1].take(),
+                self.subs.take(),
+                self.ui_frame.take(),
+            ]
                 .into_iter()
                 .flatten()
             {

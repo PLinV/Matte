@@ -241,8 +241,10 @@ impl Compositor {
                 deep,
             }) => {
                 gl.active_texture(glow::TEXTURE0);
-                let created = self.frame.is_none_or(|(_, s, d)| s != *size || d != *deep);
-                let t = Self::screen_texture(gl, es, &mut self.frame, *size, *deep)?;
+                self.frame ^= *new as usize;
+                let slot = &mut self.frames[self.frame];
+                let created = slot.is_none_or(|(_, s, d)| s != *size || d != *deep);
+                let t = Self::screen_texture(gl, es, slot, *size, *deep)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 if *new || created {
                     Self::upload(gl, row_length, size.0, pixels, *stride, (0, size.1), *deep);
@@ -267,8 +269,10 @@ impl Compositor {
                 draw,
             }) => {
                 gl.active_texture(glow::TEXTURE0);
-                let created = self.frame.is_none_or(|(_, s, d)| s != *size || !d);
-                let t = Self::screen_texture(gl, es, &mut self.frame, *size, true)?;
+                self.frame ^= *new as usize;
+                let slot = &mut self.frames[self.frame];
+                let created = slot.is_none_or(|(_, s, d)| s != *size || !d);
+                let t = Self::screen_texture(gl, es, slot, *size, true)?;
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
                 if *new || created {
                     Self::upload(gl, row_length, size.0, pixels, *stride, (0, size.1), true);

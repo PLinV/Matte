@@ -145,6 +145,16 @@ Done:
   With OpenGL ES 2 only (the Pi 3's vc4, decision 0053) the same shaders
   run as GLSL ES 1.00 and only 8-bit pictures are composed: HDR for an
   SDR screen is then tone-mapped by the CPU.
+- **One video frame ahead**: composing a frame takes a small GPU most of a
+  refresh (a Pi 5: 4-5 ms to upload 1080p, 10 ms to draw it), too much to
+  then wait for the screen before starting the next one. While only the
+  video changes, a frame is committed with its fence and the next one is
+  prepared at once (`present_gpu_ahead`); its commit waits for the one
+  before. Pixels go into two textures in turn, so that an upload doesn't
+  wait for the draw before it. A frame with a change of the UI is still
+  waited for: apps are told when theirs is on screen. Measured on a Pi 5,
+  1080p H.264 at 60 fps: 368 frames shown and 230 dropped in 10 s before,
+  592 and 6 after.
 - **Apps on the GPU**: `matte-app` draws with FemtoVG on the render node
   into GBM buffers, sent as DMA-BUFs (`gpu-frame`, `release`; the shell
   takes them with `pidfd_getfd`) and shown by the shell as textures, no

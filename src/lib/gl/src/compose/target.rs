@@ -255,7 +255,12 @@ impl Compositor {
         for b in free {
             self.destroy_bo(b);
         }
-        for (t, _, _) in [self.frame.take(), self.subs.take(), self.ui_frame.take()]
+        for (t, _, _) in [
+            self.frames[0].take(),
+            self.frames[1].take(),
+            self.subs.take(),
+            self.ui_frame.take(),
+        ]
             .into_iter()
             .flatten()
         {

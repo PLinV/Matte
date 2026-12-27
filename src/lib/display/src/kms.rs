@@ -135,6 +135,9 @@ pub struct KmsDisplay {
     /// A flip whose event didn't come in time (see `wait_flip`): read
     /// before anything else is committed.
     flip_pending: bool,
+    /// A frame committed and not waited for (`present_gpu_ahead`), with the
+    /// GPU's buffer it replaces: on screen until then.
+    ahead: Option<Option<u64>>,
     back: usize,
     present: Present,
     /// Rectangles copied into the scanout buffers last frame: with two
@@ -303,6 +306,7 @@ impl KmsDisplay {
             fbs: [f0, f1],
             last_flip: None,
             flip_pending: false,
+            ahead: None,
             // Damage mode draws into the buffer on screen.
             back: if present == Present::Flip { 1 } else { 0 },
             present,

@@ -267,10 +267,15 @@ impl GpuWindow {
         self.compositor.borrow_mut().as_mut().map(f)
     }
 
-    /// Draw the video (the underlay) and the UI over it, and show them.
-    pub fn render_composed_and_present(&self, display: &mut KmsDisplay) -> Result<(), String> {
+    /// Draw the video (the underlay) and the UI over it, and show them:
+    /// `ahead`, without waiting until they are on screen.
+    pub fn render_composed_and_present(
+        &self,
+        display: &mut KmsDisplay,
+        ahead: bool,
+    ) -> Result<(), String> {
         self.compose_now.set(true);
-        let r = self.render_and_present(display);
+        let r = self.render_then(display, ahead);
         self.compose_now.set(false);
         r
     }
@@ -311,6 +316,10 @@ impl GpuWindow {
 
     /// Draw the UI and show it as it is.
     pub fn render_and_present(&self, display: &mut KmsDisplay) -> Result<(), String> {
+        self.render_then(display, false)
+    }
+
+    fn render_then(&self, display: &mut KmsDisplay, ahead: bool) -> Result<(), String> {
         self.readback.set(false);
         self.renderer.render().map_err(|e| e.to_string())?;
         // What the display waits for before it shows the frame (explicit
@@ -319,7 +328,12 @@ impl GpuWindow {
         let b = self.gl.borrow().lock_front()?;
         let buffer = gpu_buffer(&b);
         self.held.borrow_mut().push(b.key);
-        let r = display.present_gpu(&buffer, fence.as_ref().map(|f| f.as_fd()));
+        let fence = fence.as_ref().map(|f| f.as_fd());
+        let r = if ahead {
+            display.present_gpu_ahead(&buffer, fence)
+        } else {
+            display.present_gpu(&buffer, fence)
+        };
         self.give_back(display);
         r.map_err(|e| e.to_string())
     }

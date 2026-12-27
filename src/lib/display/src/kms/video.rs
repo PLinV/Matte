@@ -140,7 +140,18 @@ impl KmsDisplay {
 
     /// Commit `req` as a page flip and wait until it is on screen.
     pub(super) fn atomic_flip(&mut self, req: drm::control::atomic::AtomicModeReq) -> io::Result<()> {
+        self.atomic_commit(req)?;
+        self.wait_flip()
+    }
+
+    /// Commit `req` as a page flip, once the one before is on screen; its
+    /// event is still to be read.
+    pub(super) fn atomic_commit(
+        &mut self,
+        req: drm::control::atomic::AtomicModeReq,
+    ) -> io::Result<()> {
         use drm::control::AtomicCommitFlags;
+        self.land()?;
         let period = Duration::from_secs_f64(1.0 / self.info.mode.refresh.max(1.0));
         let deadline = Instant::now() + period.min(FLIP_WAIT);
         loop {
@@ -155,7 +166,7 @@ impl KmsDisplay {
                 )
             };
             match result {
-                Ok(()) => break,
+                Ok(()) => return Ok(()),
                 Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
                     // The driver may still be finishing the previous commit,
                     // even after its flip event. Give it one refresh to finish
@@ -169,7 +180,6 @@ impl KmsDisplay {
                 Err(e) => return Err(e),
             }
         }
-        self.wait_flip()
     }
 
     /// Back to the UI alone on the primary plane (black until the UI is
