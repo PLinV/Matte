@@ -136,7 +136,7 @@ Done:
   where it can (Intel, Natural, PQ): its frames can go on a plane. Measured
   against the CPU on Meteor Lake: the same frame within 3 levels on flat
   colours (`src/lib/gl/tests/tonemap.rs`). HDR the CPU has to make into
-  pixels (decoded in software; the Pis' SAND frames, copied out) isn't
+  pixels (decoded in software) isn't
   tone-mapped by it either: scaled into XV30 (10-bit Y'CbCr 4:4:4, the
   ring's pixel slot marked so, subtitles a layer as for plane frames),
   uploaded as an RGB10_A2 texture and converted by the same shader
@@ -182,9 +182,9 @@ Done:
 Not done, and why:
 
 - **The Pi's video decoders**: HEVC now goes through Raspberry Pi's FFmpeg
-  patches ([decision 0045](0045-raspberry-pi-decoding.md)); the shader
-  can't import its SAND frames yet (they go on a plane, or the CPU
-  converts them). The Pi 4's H.264 decoder stays unused.
+  patches ([decision 0045](0045-raspberry-pi-decoding.md)), its SAND
+  frames on a plane or drawn by the shader. The Pi 4's H.264 decoder
+  stays unused.
 - **NVIDIA**: the `nvidia` board ([decision 0046](0046-nvidia.md)), not
   yet run on an NVIDIA card.
 - **Hardware checks.** The GPU paths ran in QEMU (virgl) and on an Intel

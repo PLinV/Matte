@@ -9,7 +9,9 @@
 //!   imported): uploaded into a 10-bit texture and converted by the
 //!   shader below, as the decoder's surfaces are;
 //! - surfaces of the GPU's decoder (DMA-BUFs, NV12 or P010): each plane
-//!   imported as an EGLImage (R8 and GR88, or R16 and GR1616), and
+//!   imported as an EGLImage (R8 and GR88, or R16 and GR1616)
+//!   (in Broadcom's SAND layout, the Raspberry Pis' NV12 and P030, as
+//!   external textures: the driver untiles them on the GPU), and
 //!   converted by a shader: YCbCr to RGB with the frame's matrix and range,
 //!   and HDR (PQ, HLG) to SDR with the tone mapping curves of
 //!   `src/lib/av/csrc/tonemap.c` (decision 0012), the same maths on every
@@ -46,7 +48,7 @@ mod draw;
 mod shaders;
 mod target;
 
-use shaders::{program, Es, CORNERS, Program, RGB, RGB_UNIFORMS, UI, UI_UNIFORMS, YUV, YUV_UNIFORMS};
+use shaders::{program, yuv_external, Es, CORNERS, Program, RGB, RGB_UNIFORMS, UI, UI_UNIFORMS, YUV, YUV_UNIFORMS};
 
 const R8: u32 = u32::from_le_bytes(*b"R8  ");
 const GR88: u32 = u32::from_le_bytes(*b"GR88");
@@ -54,6 +56,18 @@ const R16: u32 = u32::from_le_bytes(*b"R16 ");
 const GR1616: u32 = u32::from_le_bytes(*b"GR32");
 pub const NV12: u32 = u32::from_le_bytes(*b"NV12");
 pub const P010: u32 = u32::from_le_bytes(*b"P010");
+/// 10 bits packed three to 32 bits: the Raspberry Pis' decoders, in
+/// Broadcom's SAND layout only.
+pub const P030: u32 = u32::from_le_bytes(*b"P030");
+
+/// GL_OES_EGL_image_external.
+const TEXTURE_EXTERNAL: u32 = 0x8D65;
+
+/// Broadcom's SAND layout, whatever its column height (the modifier's
+/// parameter): DRM_FORMAT_MOD_BROADCOM_SAND128, vendor 7, layout 4.
+fn is_sand128(modifier: u64) -> bool {
+    modifier >> 56 == 7 && modifier & 0xff == 4
+}
 
 /// A DMA-BUF plane as an EGLImage, bound to a texture of its own.
 struct Plane {
@@ -92,6 +106,8 @@ pub struct Surface {
     uv: Plane,
     size: (u32, u32),
     ten_bit: bool,
+    /// Its textures are external ones (SAND).
+    external: bool,
 }
 
 /// One plane of a DMA-BUF: its fd, offset and pitch.
@@ -194,6 +210,8 @@ pub struct Compositor {
     device: *mut std::ffi::c_void,
     rgb: Program,
     yuv: Program,
+    /// [`Self::yuv`] from external textures, where the driver has them.
+    yuv_external: Option<Program>,
     ui: Program,
     /// The CPU's frames, subtitles, the UI for the final pass: textures of
     /// the screen's size.
@@ -279,6 +297,16 @@ impl Compositor {
                 return Err(e);
             }
         };
+        let external = es == Es::Three
+            && gl
+                .supported_extensions()
+                .contains("GL_OES_EGL_image_external_essl3");
+        let yuv_external = external
+            .then(|| unsafe { program(&gl, es, &yuv_external(), YUV_UNIFORMS) })
+            .and_then(|p| {
+                p.inspect_err(|e| log::warn!("external textures can't be drawn: {e}"))
+                    .ok()
+            });
         Ok(Self {
             gl,
             l,
@@ -286,6 +314,7 @@ impl Compositor {
             device: g.device,
             rgb,
             yuv,
+            yuv_external,
             ui,
             frame: None,
             subs: None,
@@ -309,8 +338,8 @@ impl Compositor {
     }
 
     /// Import a decoder surface (NV12 or P010, `planes[0]` luma,
-    /// `planes[1]` chroma), for [`Frame::Yuv`]. The context must be
-    /// current.
+    /// `planes[1]` chroma; NV12 or P030 in Broadcom's SAND layout), for
+    /// [`Frame::Yuv`]. The context must be current.
     pub fn import(
         &mut self,
         size: (u32, u32),
@@ -318,8 +347,15 @@ impl Compositor {
         modifier: u64,
         planes: [DmabufPlane<'_>; 2],
     ) -> Result<Surface, String> {
+        let external = is_sand128(modifier);
+        if external && self.yuv_external.is_none() {
+            return Err("can't draw Broadcom's SAND layout without external textures".into());
+        }
         let (luma, chroma, ten_bit) = match fourcc {
             NV12 => (R8, GR88, false),
+            // Mesa's v3d untiles the 10 bits of each plane to the top of
+            // 16, as in P010.
+            P030 if external => (R16, GR1616, true),
             P010 if !self.ten_bit() => {
                 return Err("can't draw P010 with OpenGL ES 2".into());
             }
@@ -332,13 +368,25 @@ impl Compositor {
             }
         };
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
-        let y = self.plane(size, luma, modifier, &[planes[0]])?;
-        let uv = self.plane(half, chroma, modifier, &[planes[1]])?;
+        let target = if external {
+            TEXTURE_EXTERNAL
+        } else {
+            glow::TEXTURE_2D
+        };
+        let y = self.plane(size, luma, modifier, &[planes[0]], target)?;
+        let uv = match self.plane(half, chroma, modifier, &[planes[1]], target) {
+            Ok(p) => p,
+            Err(e) => {
+                self.dead.push(y.texture);
+                return Err(e);
+            }
+        };
         Ok(Surface {
             y,
             uv,
             size,
             ten_bit,
+            external,
         })
     }
 
@@ -355,7 +403,7 @@ impl Compositor {
             return Err(format!("{} planes", planes.len()));
         }
         Ok(RgbaImage {
-            plane: self.plane(size, fourcc, modifier, planes)?,
+            plane: self.plane(size, fourcc, modifier, planes, glow::TEXTURE_2D)?,
             size,
         })
     }
@@ -366,12 +414,15 @@ impl Compositor {
         self.dead.push(i.plane.texture);
     }
 
+    /// An EGLImage of `planes`, in a texture of kind `target` (2D, or
+    /// external for what the GPU only samples through the driver).
     fn plane(
         &mut self,
         (w, h): (u32, u32),
         fourcc: u32,
         modifier: u64,
         planes: &[DmabufPlane<'_>],
+        target: u32,
     ) -> Result<Plane, String> {
         let mut a = vec![
             EGL_WIDTH,
@@ -417,8 +468,8 @@ impl Compositor {
         unsafe {
             let saved = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
             let texture = gl.create_texture()?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            (self.l.ext.image_target_texture_2d.unwrap())(glow::TEXTURE_2D, image);
+            gl.bind_texture(target, Some(texture));
+            (self.l.ext.image_target_texture_2d.unwrap())(target, image);
             let err = gl.get_error();
             for (k, v) in [
                 (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
@@ -426,9 +477,13 @@ impl Compositor {
                 (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
                 (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
             ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+                gl.tex_parameter_i32(target, k, v as i32);
             }
-            gl.bind_texture(glow::TEXTURE_2D, saved);
+            if target == glow::TEXTURE_2D {
+                gl.bind_texture(target, saved);
+            } else {
+                gl.bind_texture(target, None);
+            }
             let plane = Plane {
                 l: self.l.clone(),
                 display: self.display,
@@ -476,6 +531,9 @@ impl Drop for Compositor {
             }
             gl.delete_program(self.rgb.program);
             gl.delete_program(self.yuv.program);
+            if let Some(p) = &self.yuv_external {
+                gl.delete_program(p.program);
+            }
             gl.delete_program(self.ui.program);
             if let Es::Two { corners, .. } = self.es {
                 gl.delete_buffer(corners);

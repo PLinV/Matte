@@ -160,14 +160,6 @@ impl VideoLayer {
         let s = *table
             .get(i)
             .ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
-        if s.modifier >> 56 == MOD_VENDOR_BROADCOM {
-            // The Pis' decoders (decision 0045): a plane shows these, the
-            // shader's plane-by-plane import can't read them.
-            return Err(format!(
-                "the GPU can't draw {} in Broadcom's SAND layout",
-                fourcc_name(s.fourcc)
-            ));
-        }
         if s.planes < 2 {
             return Err(format!("{} in {} plane", fourcc_name(s.fourcc), s.planes));
         }

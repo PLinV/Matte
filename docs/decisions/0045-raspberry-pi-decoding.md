@@ -57,13 +57,16 @@ The Pis' FFmpeg then differs from the PCs' by these patches only.
   are made by their fourcc as it is (`drm-fourcc` doesn't name P030);
   vc4's planes scan SAND out directly. The atomic test decides, as for
   every frame.
-- **Elsewhere**: the shell's shader imports frames plane by plane, which
-  SAND frames aren't. If no plane takes them, the shell asks the player
-  for pixels (as when a plane is refused), and FFmpeg converts SAND to
-  planar YUV as it copies a frame out. HDR for an SDR screen is then
-  scaled by the CPU into Y'CbCr (XV30) and tone-mapped by the shell's
-  shader (decision 0044); by the CPU only where the shell draws without
-  the GPU (the decoder has no video processing).
+- **Elsewhere** (no plane takes them, or HDR for an SDR screen): the
+  shell's shader draws them (decision 0044). Each plane is imported by
+  itself, luma as R16 (R8) and chroma as GR1616 (GR88) with the frame's
+  SAND modifier: Mesa's v3d takes these as external textures only
+  (`samplerExternalOES`), and untiles them on the GPU before they are
+  sampled, P030's 10 bits to the top of 16 as in P010. Nothing is
+  copied by the CPU. Where the shell draws without the GPU, or can't
+  import them, it asks the player for pixels: FFmpeg converts SAND to
+  planar YUV as it copies a frame out (too slow for 4K HDR at 24 fps on
+  a Pi 5).
 
 ## Not done, and what to check on a Pi
 
@@ -76,10 +79,8 @@ software), and the player's code builds with and without VA-API. On a Pi:
   and 4K, 8 and 10-bit;
 - that the CMA pool (`vc4-kms-v3d` overlay's default) holds a 4K 10-bit
   stream's buffers; if not, `cma-512` on the overlay;
-- HDR10 to an HDR TV (P030 on the plane) and to an SDR TV (copied out
-  and scaled by the CPU, tone-mapped by the shader: is the copy fast
-  enough at 4K, and does V3D upload a 10-bit texture a frame in time?).
+- HDR10 to an HDR TV (P030 on the plane) and to an SDR TV (P030
+  sampled by the shell's shader: every frame of 4K at 24 fps is shown on
+  a Pi 5; the Pi 4's older V3D is still to be tried).
 
-Later: drawing SAND frames with the GPU (Mesa's v3d can import them as a
-whole picture, not plane by plane), and H.264 on the Pi 4 if the CPU
-turns out short.
+Later: H.264 on the Pi 4 if the CPU turns out short.

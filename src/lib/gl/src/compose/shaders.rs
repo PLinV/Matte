@@ -235,6 +235,21 @@ void main() {
 }
 "#;
 
+/// [`YUV`] sampling external textures (GLSL ES 3.00 only): each plane
+/// comes as its code values, as from a 2D texture, no conversion done by
+/// the driver (it does one for YCbCr formats, and these are R and RG).
+pub(super) fn yuv_external() -> String {
+    YUV.replacen(
+        "#version 300 es\n",
+        "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n",
+        1,
+    )
+    .replace(
+        "uniform sampler2D ",
+        "uniform highp samplerExternalOES ",
+    )
+}
+
 /// The UI (premultiplied RGBA, SDR: BT.709, gamma 2.4) as it is, or
 /// converted into the TV's HDR signal: BT.2020 primaries, SDR white at the
 /// reference white of BT.2408 (203 nits in PQ, 75% in HLG), as a TV shows
@@ -434,6 +449,14 @@ mod tests {
                 ((id & 1) as f32, (id >> 1) as f32)
             );
         }
+    }
+
+    #[test]
+    fn the_external_shader_samples_only_external_textures() {
+        let s = yuv_external();
+        assert!(s.starts_with("#version 300 es\n#extension GL_OES_EGL_image_external_essl3"));
+        assert_eq!(s.matches("uniform highp samplerExternalOES tex_").count(), 2);
+        assert!(!s.contains("sampler2D"));
     }
 
     #[test]

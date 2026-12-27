@@ -268,8 +268,8 @@ struct hw_backend {
     AVFrame *(*tone_map)(tav *t, const AVFrame *f, double peak, char *why, int whylen);
     /* Let go of what tone mapping holds (title closed, TV in HDR). */
     void (*release)(tav *t);
-    /* The shell's shader imports its surfaces plane by plane (NV12, P010),
-     * so it can tone-map them: not Broadcom's SAND layout. */
+    /* The shell's shader imports its surfaces plane by plane (NV12, P010;
+     * NV12 and P030 in Broadcom's SAND layout), so it can tone-map them. */
     int shader_imports;
 };
 
@@ -2063,8 +2063,7 @@ static int plane_surface_va(tav *t, const AVFrame *f, char *why, int whylen) {
 #endif
 
 /* The shell's shader can tone-map the backend's frames (see
- * hw_backend.shader_imports; the Pis' SAND frames are tone-mapped by the
- * CPU). */
+ * hw_backend.shader_imports). */
 static int shell_can_tone_map(const tav *t) {
     return t->shell_tone_map && !t->out_transfer && t->be && t->be->shader_imports;
 }
@@ -2429,7 +2428,8 @@ static const struct hw_backend va_backend = {
 /* The decoders that give DMA-BUFs through FFmpeg's DRM device: the
  * Raspberry Pis' V4L2 request decoder (decision 0045), which finds its own
  * V4L2 device. Its frames are done when handed out; FFmpeg's copy turns
- * their SAND layout into planar YUV. No tone mapping. */
+ * their SAND layout into planar YUV. No tone mapping of its own: the
+ * shell's shader does it, on the frames as they are. */
 static void drm_describe(tav *t, char *out, int len) {
     snprintf(out, len, "V4L2 request API (%s)", t->vdec->codec->name);
 }
@@ -2440,6 +2440,7 @@ static const struct hw_backend drm_backend = {
     .format = AV_PIX_FMT_DRM_PRIME,
     .describe = drm_describe,
     .export_surface = plane_surface_drm,
+    .shader_imports = 1,
 };
 
 /* A stateful V4L2 memory-to-memory decoder (decision 0053): the Raspberry
@@ -2489,8 +2490,8 @@ int tav_plane_blocker(tav *t, char *why, int whylen) {
             why[0] = 0;
             return 0;
         }
-        /* The shader can't import these surfaces (the Pis' SAND layout):
-         * copied out, they still go to it (tav_video_ex). */
+        /* The shader can't import these surfaces: copied out, they still
+         * go to it (tav_video_ex). */
         if (shell_tone_maps_pixels(t))
             snprintf(why, whylen, "copied out of the decoder for the shell's GPU to tone-map (it can't import its frames)");
         return 1;

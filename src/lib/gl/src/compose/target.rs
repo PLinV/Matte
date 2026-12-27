@@ -382,7 +382,13 @@ impl Compositor {
             })
             .collect();
         // EGL took what it needs of the fds: they go after this.
-        let plane = self.plane(size, buffer.fourcc, buffer.modifier, &planes)?;
+        let plane = self.plane(
+            size,
+            buffer.fourcc,
+            buffer.modifier,
+            &planes,
+            glow::TEXTURE_2D,
+        )?;
         unsafe {
             let gl = &self.gl;
             let fbo = match gl.create_framebuffer() {

@@ -532,9 +532,6 @@ impl VideoLayer {
     }
 }
 
-/// DRM_FORMAT_MOD_VENDOR_BROADCOM: the top byte of a SAND modifier.
-const MOD_VENDOR_BROADCOM: u64 = 0x07;
-
 /// A premultiplied SDR UI pixel for the UI plane: ARGB8888.
 fn argb(p: &PremultipliedRgbaColor) -> u32 {
     (p.alpha as u32) << 24 | (p.red as u32) << 16 | (p.green as u32) << 8 | p.blue as u32

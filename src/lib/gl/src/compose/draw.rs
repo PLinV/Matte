@@ -1,6 +1,7 @@
 //! Drawing a frame and subtitles into the frame FemtoVG draws, the GL
 //! state put back as it was found.
 
+use super::TEXTURE_EXTERNAL;
 use super::shaders::{code_range, ycbcr_matrix, Es, Program};
 use super::{Compositor, Frame, ScreenTexture, Subtitles, Surface, YuvDraw};
 use glow::HasContext;
@@ -303,13 +304,17 @@ impl Compositor {
     unsafe fn draw_surface(&self, screen: (u32, u32), s: &Surface, d: &YuvDraw) {
         let gl = &self.gl;
         let es = self.es;
-        let p = &self.yuv;
+        // An external surface is only imported with its program (`import`).
+        let (p, target) = match &self.yuv_external {
+            Some(p) if s.external => (p, TEXTURE_EXTERNAL),
+            _ => (&self.yuv, glow::TEXTURE_2D),
+        };
         gl.use_program(Some(p.program));
         gl.uniform_1_f32(p.y_dir.as_ref(), self.y_dir);
         gl.active_texture(glow::TEXTURE0);
-        gl.bind_texture(glow::TEXTURE_2D, Some(s.y.texture));
+        gl.bind_texture(target, Some(s.y.texture));
         gl.active_texture(glow::TEXTURE1);
-        gl.bind_texture(glow::TEXTURE_2D, Some(s.uv.texture));
+        gl.bind_texture(target, Some(s.uv.texture));
         let (sw, sh) = (s.size.0 as f32, s.size.1 as f32);
         gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
         gl.uniform_4_f32(
@@ -339,6 +344,13 @@ impl Compositor {
         gl.uniform_1_f32(p.loc[13].as_ref(), 0.5 / sw);
         gl.uniform_1_i32(p.loc[14].as_ref(), 0);
         es.quad(gl);
+        // `save` keeps the 2D bindings only; nothing else uses these.
+        if s.external {
+            for unit in [glow::TEXTURE1, glow::TEXTURE0] {
+                gl.active_texture(unit);
+                gl.bind_texture(target, None);
+            }
+        }
     }
 
     /// Subtitles over the picture, blended.
