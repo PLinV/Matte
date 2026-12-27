@@ -61,7 +61,7 @@ fn replaces_unacceptable_firmware_mode() {
 
 #[test]
 fn every_rate_the_tv_offers_is_a_choice() {
-    // 75 and 120 Hz aren't in the policy; they're still the TV's.
+    // 75 and 120 Hz aren't in the UI policy; they're still the TV's.
     let offered = vec![
         Mode::new(1920, 1080, 60.0),
         Mode::new(1920, 1080, 50.0),
@@ -227,6 +227,48 @@ fn multiples_when_exact_missing() {
             25.0
         ),
         Some(Mode::new(1920, 1080, 50.0))
+    );
+}
+
+#[test]
+fn film_on_high_refresh_displays() {
+    let p = policy();
+    let always = FrameRateMatching::Always;
+    for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+        let at = |hz| Mode::new(w, h, hz);
+        let current = at(60.0);
+        let match_rate =
+            |rates: &[Mode], fps| choose_playback_mode(&p, always, false, rates, current, fps);
+        let film = 24000.0 / 1001.0;
+        let fast = at(119.9976);
+        let fractional = at(120000.0 / 1001.0);
+        assert_eq!(match_rate(&[current, fast], 24.0), Some(fast));
+        assert_eq!(match_rate(&[current, fast], film), None);
+        assert_eq!(match_rate(&[current, fractional], 24.0), None);
+        assert_eq!(
+            match_rate(&[current, fast, fractional], film),
+            Some(fractional)
+        );
+        assert_eq!(match_rate(&[fast, at(24.0)], 24.0), Some(at(24.0)));
+        assert_eq!(match_rate(&[current, fast], 30.0), None);
+        assert_eq!(
+            choose_playback_mode(&p, always, false, &[fast], fast, 24.0),
+            None
+        );
+        for setting in [FrameRateMatching::Off, FrameRateMatching::SeamlessOnly] {
+            assert_eq!(
+                choose_playback_mode(&p, setting, false, &[fast], current, 24.0),
+                None
+            );
+        }
+    }
+    let mut no_multiples = p;
+    no_multiples.refresh_matching.allow_multiples = false;
+    let cur = Mode::new(2560, 1440, 60.0);
+    let fast = Mode::new(2560, 1440, 120.0);
+    assert_eq!(
+        choose_playback_mode(&no_multiples, always, false, &[cur, fast], cur, 24.0),
+        None
     );
 }
 

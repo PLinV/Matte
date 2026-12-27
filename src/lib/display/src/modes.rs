@@ -412,7 +412,8 @@ pub fn choose_playback_mode(
             .copied()
     } else {
         // Lowest multiple first: 50 Hz for 25 fps beats 100 Hz.
-        multiple(1).or_else(|| (2..=4).find_map(multiple))
+        // Up to five: 24 fps on a TV that offers 60 and 120 Hz only.
+        multiple(1).or_else(|| (2..=5).find_map(multiple))
     }?;
     let best = *best;
     // Already there: don't touch the display.
