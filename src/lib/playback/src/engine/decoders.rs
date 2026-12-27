@@ -39,10 +39,6 @@ struct VideoFacts {
     m2m: Option<HardwareDecoder>,
     /// The GPU's (VA-API) or the SoC's request API decoder.
     gpu: Option<HardwareDecoder>,
-    /// That one is FFmpeg's default decoder: used while the CPU may decode
-    /// the codec too. Not for AV1, whose default (dav1d) is software only:
-    /// the GPU decodes it only when the CPU must not (decision 0063).
-    gpu_by_default: bool,
 }
 
 impl VideoFacts {
@@ -50,11 +46,7 @@ impl VideoFacts {
     fn under(&self, sw: &SoftwareVideo) -> Option<CodecDecoders> {
         let refused = sw.refuses(self.codec);
         let mut hardware: Vec<_> = self.m2m.iter().cloned().collect();
-        if let Some(g) = &self.gpu {
-            if self.gpu_by_default || refused {
-                hardware.push(g.clone());
-            }
-        }
+        hardware.extend(self.gpu.iter().cloned());
         let software = self.software_decoder && !refused;
         (software || !hardware.is_empty()).then(|| CodecDecoders {
             codec: self.codec.to_string(),
@@ -103,27 +95,26 @@ fn probe(device: Option<&str>) -> Vec<VideoFacts> {
                     let max = within(Some((d.max_width, d.max_height)), device);
                     Some(hardware("V4L2 M2M", Some(m2m_profiles(codec)), max))
                 });
-            let (gpu, on) = match &gpu {
+            let gpu = match &gpu {
                 Gpu::VaApi(profiles) => {
                     let mine: Vec<_> = profiles.iter().filter(|p| p.codec == codec).collect();
                     let on = av::decoder_on(codec, "vaapi").filter(|_| !mine.is_empty());
                     let max = mine.iter().filter_map(|p| p.max_size).max();
                     let names = mine.iter().map(|p| p.profile.clone()).collect();
-                    (on.is_some().then(|| hardware("VA-API", Some(names), max)), on)
+                    on.map(|_| hardware("VA-API", Some(names), max))
                 }
                 Gpu::Drm => {
-                    let on = av::decoder_on(codec, "drm");
-                    let device = on.as_ref().and_then(|_| av::v4l2_decoder(codec, true));
-                    (device.map(|max| hardware("V4L2 request", None, max)), on)
+                    let device =
+                        av::decoder_on(codec, "drm").and_then(|_| av::v4l2_decoder(codec, true));
+                    device.map(|max| hardware("V4L2 request", None, max))
                 }
-                Gpu::None => (None, None),
+                Gpu::None => None,
             };
             VideoFacts {
                 codec,
                 software_decoder: default.as_ref().is_some_and(|(_, hw)| !hw),
                 m2m,
                 gpu,
-                gpu_by_default: on.is_some() && on == default.map(|(name, _)| name),
             }
         })
         .collect()
@@ -179,7 +170,6 @@ mod tests {
             software_decoder: true,
             m2m: None,
             gpu: Some(va()),
-            gpu_by_default: true,
         }
     }
 
@@ -207,19 +197,6 @@ mod tests {
         assert!(f.under(&SoftwareVideo::Allowed).is_some());
         f.software_decoder = false;
         assert_eq!(f.under(&SoftwareVideo::Allowed), None);
-    }
-
-    /// AV1: dav1d while the CPU may decode it, FFmpeg's own on the GPU only
-    /// when it must not (decision 0063).
-    #[test]
-    fn av1_is_on_the_gpu_only_when_the_cpu_must_not_decode_it() {
-        let mut f = facts("av1");
-        f.gpu_by_default = false;
-        let d = f.under(&SoftwareVideo::Allowed).unwrap();
-        assert!(d.hardware.is_empty() && d.software);
-        let d = f.under(&SoftwareVideo::Refused).unwrap();
-        assert_eq!(d.hardware, vec![va()]);
-        assert!(!d.software);
     }
 
     #[test]

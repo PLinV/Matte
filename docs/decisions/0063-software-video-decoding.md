@@ -46,9 +46,14 @@ next title. A title opened with hardware decoding (`matte-av`'s
   stream (a profile it lacks) leaves it to FFmpeg's software decoder
   (`get_format`), which is stopped there, before it decodes more.
 
-Where FFmpeg's default decoder for the codec is software only, the one that
-uses the GPU opens it instead: AV1's default is dav1d, its GPU one FFmpeg's
-own (`av1`).
+**AV1.** FFmpeg's default decoder for it, dav1d, is software only; the one
+that uses the GPU is FFmpeg's own (`av1`), which can't go on without it.
+The GPU's opens first, whatever the setting, as for the other codecs. If
+the GPU turns the video down (it decodes no AV1, or not this profile or
+size), dav1d takes over from that same packet, unless the CPU must not
+decode AV1. dav1d alone was the choice at first: on a laptop's Core
+i7-1365U a 4K 60 fps HDR video from YouTube then showed 25 to 43 frames a
+second, though its GPU decodes such a stream at over 200.
 
 A V4L2 M2M decoder (the Pi 3's H.264) is hardware whatever memory its
 frames are in. Music, cover art and what isn't opened with hardware
@@ -61,6 +66,4 @@ app that asked.
 **Not done.** Telling, before it plays, whether a title would be refused
 (the Files app could say so; apps can ask which codecs decode how,
 decision 0067, but not about one title); a size limit (720p HEVC is fine on a Pi 3,
-4K isn't): the codec is all that is looked at. AV1 on the GPU while the CPU
-may decode it: dav1d does then, as before, since FFmpeg's own AV1 decoder
-can't go on without the GPU.
+4K isn't): the codec is all that is looked at.

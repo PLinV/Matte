@@ -4,7 +4,7 @@
 the shell's single player screen (two layers since decision 0027: the Video
 Playback API, `matte-playback`, and the Video Player API on top). Everything that plays goes through it:
 the Files app's videos and music today, and any app later. Decoding is FFmpeg (libavformat, libavcodec, VA-API on the GPU when
-it can, dav1d for AV1); sound is alsa-lib. The clock, A/V sync, frame
+it can, dav1d for AV1 when it can't); sound is alsa-lib. The clock, A/V sync, frame
 pacing, letterboxing decisions and track choice are our own code. libmpv
 was rejected: its sync and presentation logic would be mpv's, which is
 exactly the part we want to own.

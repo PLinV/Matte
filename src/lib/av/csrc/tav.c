@@ -224,6 +224,10 @@ struct tav {
     /* The CPU must not decode the video (tav_open_opts.no_software), and
      * it came to it: tav_next fails from then on. */
     int no_sw, sw_refused;
+    /* The video is on a decoder that only works on the GPU (AV1's): the
+     * CPU's, to go on with if the GPU turns the video down (to_cpu). */
+    const AVCodec *cpu_codec;
+    int to_cpu;
 };
 
 static void err_str(int e, char *err, int len) {
@@ -307,6 +311,9 @@ static enum AVPixelFormat get_hw_format(AVCodecContext *ctx, const enum AVPixelF
     t->hw_active = 0;
     if (t->no_sw && t->be != &m2m_backend)
         t->sw_refused = 1;
+    /* FFmpeg's own AV1 decoder has no software to fall back to: another
+     * decoder takes over (video_on_cpu). */
+    t->to_cpu = t->cpu_codec != NULL;
     for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) {
         const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(*p);
         if (d && !(d->flags & AV_PIX_FMT_FLAG_HWACCEL))
@@ -656,23 +663,8 @@ fail:
     return r;
 }
 
-static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel, const struct tav_open_opts *o) {
-    AVStream *st = t->fmt->streams[idx];
-    const char *hw_device = o ? o->hw_device : NULL;
-    if (hwaccel && st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && open_m2m(t, st, o, out) == 0)
-        return 0;
-    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
-    if (!codec)
-        return AVERROR_DECODER_NOT_FOUND;
-    if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
-        for (size_t b = 0; hwaccel && !t->be && b < sizeof backends / sizeof *backends; b++)
-            if (av_hwdevice_ctx_create(&t->hw, backends[b]->device, hw_device, NULL, 0) == 0)
-                t->be = backends[b];
-        /* The CPU must not decode it: a decoder that uses the device, or
-         * none, said at once. */
-        if (t->no_sw && (!t->be || !(codec = decoder_on(codec, t->be->device))))
-            return TAV_ENOSOFTWARE;
-    }
+/* `codec` opened for the stream `st`, a video one on the device in use. */
+static int open_codec(struct tav *t, AVStream *st, const AVCodec *codec, AVCodecContext **out) {
     AVCodecContext *c = avcodec_alloc_context3(codec);
     if (!c)
         return AVERROR(ENOMEM);
@@ -700,6 +692,61 @@ static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwacce
     return 0;
 fail:
     avcodec_free_context(&c);
+    return r;
+}
+
+/* The GPU can't decode this video (a profile or a size it lacks, or none
+ * of the codec at all): the CPU's decoder from here on. The GPU says so on
+ * a keyframe, whose packet is then sent again. */
+static int video_on_cpu(struct tav *t) {
+    const AVCodec *codec = t->cpu_codec;
+    AVCodecContext *c = NULL;
+    t->cpu_codec = NULL;
+    t->to_cpu = 0;
+    int r = open_codec(t, t->fmt->streams[t->vi], codec, &c);
+    if (r < 0)
+        return r;
+    av_log(NULL, AV_LOG_INFO, "tav: the GPU doesn't take this %s video: %s decodes it\n",
+           avcodec_get_name(codec->id), codec->name);
+    c->skip_frame = t->vdec->skip_frame;
+    avcodec_free_context(&t->vdec);
+    t->vdec = c;
+    t->hw_active = 0;
+    t->verr_run = 0;
+    return 0;
+}
+
+static int open_decoder(struct tav *t, int idx, AVCodecContext **out, int hwaccel, const struct tav_open_opts *o) {
+    AVStream *st = t->fmt->streams[idx];
+    const char *hw_device = o ? o->hw_device : NULL;
+    if (hwaccel && st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && open_m2m(t, st, o, out) == 0)
+        return 0;
+    const AVCodec *codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec)
+        return AVERROR_DECODER_NOT_FOUND;
+    if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+        for (size_t b = 0; hwaccel && !t->be && b < sizeof backends / sizeof *backends; b++)
+            if (av_hwdevice_ctx_create(&t->hw, backends[b]->device, hw_device, NULL, 0) == 0)
+                t->be = backends[b];
+        /* The CPU must not decode it: a decoder that uses the device, or
+         * none, said at once. */
+        if (t->no_sw && (!t->be || !(codec = decoder_on(codec, t->be->device))))
+            return TAV_ENOSOFTWARE;
+        /* The GPU first, as for the codecs whose default decoder uses it;
+         * the default one if the GPU turns the video down (decision 0063). */
+        const AVCodec *gpu = !t->no_sw && t->be ? decoder_on(codec, t->be->device) : NULL;
+        if (gpu && gpu != codec) {
+            t->cpu_codec = codec;
+            codec = gpu;
+        }
+    }
+    int r = open_codec(t, st, codec, out);
+    if (r < 0 && t->cpu_codec && st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+        codec = t->cpu_codec;
+        t->cpu_codec = NULL;
+        t->to_cpu = 0;
+        r = open_codec(t, st, codec, out);
+    }
     return r;
 }
 
@@ -1499,6 +1546,13 @@ int tav_next(tav *t, int64_t *pts_us) {
             if (video && t->skip_until != AV_NOPTS_VALUE)
                 preroll_packet(t, t->pkt);
             r = avcodec_send_packet(c, t->pkt);
+            if (video && t->to_cpu) {
+                if ((r = video_on_cpu(t)) < 0) {
+                    av_packet_unref(t->pkt);
+                    return r;
+                }
+                r = avcodec_send_packet(t->vdec, t->pkt);
+            }
             /* A packet the decoder refuses (corrupt) is skipped. */
             if (r < 0 && r != AVERROR(EAGAIN) && (r = decode_error(t, video ? &t->verr_run : &t->aerr_run, r)) < 0) {
                 av_packet_unref(t->pkt);

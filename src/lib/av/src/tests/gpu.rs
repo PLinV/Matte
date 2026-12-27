@@ -258,3 +258,62 @@ fn gpu_frames_are_exported_for_display_planes() {
     assert!(seen.iter().all(|&i| i < surfaces.len()) && surfaces.len() <= 64);
     m.plane_release();
 }
+
+/// AV1 goes to the GPU first, and to dav1d if the GPU turns it down
+/// (4:4:4, which none here takes, or any AV1 on an older one): every
+/// frame comes out either way, also after a seek.
+#[test]
+fn av1_plays_on_the_gpu_or_the_cpu() {
+    for (name, format, profile) in [
+        ("av1-420.mkv", "yuv420p10le", "main"),
+        ("av1-444.mkv", "yuv444p", "high"),
+    ] {
+        let Some(path) = clip(
+            name,
+            &["testsrc2=size=640x360:rate=30:duration=2"],
+            &[
+                "-c:v",
+                "libaom-av1",
+                "-usage",
+                "realtime",
+                "-cpu-used",
+                "8",
+                "-g",
+                "30",
+                "-pix_fmt",
+                format,
+            ],
+        ) else {
+            return;
+        };
+        let mut m = Media::open(path.to_str().unwrap(), true).unwrap();
+        m.set_video_output(640, 360);
+        let mut px = vec![0u8; 640 * 360 * 4];
+        let mut frames = |m: &mut Media| {
+            let mut n = 0;
+            while let Frame::Video(_) = m.next_frame().unwrap() {
+                m.video(&mut px, 640 * 4).unwrap();
+                n += 1;
+            }
+            n
+        };
+        assert_eq!(frames(&mut m), 60, "{name}");
+        m.seek(0).unwrap();
+        assert_eq!(frames(&mut m), 60, "{name} again");
+        let i = m.info();
+        assert_eq!(i.details.decode_errors, 0, "{name}");
+        // What decoded it is what the machine's GPU says it takes.
+        let takes = matches!(decoders::gpu(hw_device().as_deref()),
+            decoders::Gpu::VaApi(p) if p.iter().any(|p| p.codec == "av1" && p.profile == profile));
+        assert_eq!(i.hw, takes, "{name}: {:?}", i.details);
+        if takes {
+            // Its surfaces go to a display plane, as the other codecs'.
+            m.seek(0).unwrap();
+            assert!(matches!(m.next_frame().unwrap(), Frame::Video(_)));
+            if let Err(why) = m.video_plane(0).unwrap() {
+                eprintln!("{name}: not on a plane ({why})");
+            }
+            m.plane_release();
+        }
+    }
+}

@@ -34,9 +34,6 @@ off for it (decision 0063), it doesn't play at all.
     request", for a codec whose FFmpeg decoder uses it and a V4L2
     stateless device takes it (the Raspberry Pis' HEVC, decision 0045).
     Its profiles aren't said (`null`).
-  - A GPU decoder that isn't FFmpeg's default for the codec (AV1's: the
-    default is dav1d) decodes only while the CPU must not. It is listed
-    only then, as the player uses it only then.
 - *Software*: FFmpeg's default decoder runs on the CPU, and the CPU may
   decode the codec under Settings > Picture > Advanced > Software video decoding
   and the board's list (decision 0063). Sound is always decoded by the
