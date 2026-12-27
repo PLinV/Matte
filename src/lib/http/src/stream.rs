@@ -38,6 +38,8 @@ struct State {
     pos: u64,
     /// The file's length, once known.
     len: Option<u64>,
+    /// The server sent a part of the file when asked for one.
+    ranges: bool,
     /// The connection that may write to `buf`; a seek elsewhere makes the
     /// older ones stop.
     generation: u64,
@@ -271,8 +273,16 @@ impl Inner {
             let done = match self.one(generation, &mut last_byte) {
                 Stop::Replaced => return,
                 Stop::End => Ok(()),
-                Stop::Failed(e) => Err(e),
-                Stop::Retry(e) if last_byte.elapsed() > GIVE_UP => Err(e),
+                // Said here too: a demuxer may go on without what it asked
+                // for (Matroska without its index reads through to a seek).
+                Stop::Failed(e) => {
+                    log::warn!("http: {e}");
+                    Err(e)
+                }
+                Stop::Retry(e) if last_byte.elapsed() > GIVE_UP => {
+                    log::warn!("http: {e}; giving up");
+                    Err(e)
+                }
                 Stop::Retry(e) => {
                     log::warn!("http: {e}; connecting again");
                     if last_byte >= before {
@@ -319,7 +329,8 @@ impl Inner {
             Err(ureq::Error::Status(404, _)) => {
                 return Stop::Failed("the server doesn't have this file any more".into())
             }
-            Err(ureq::Error::Status(s, _)) if s >= 500 => {
+            // Busy, or too many requests at once: not about this file.
+            Err(ureq::Error::Status(s, _)) if s >= 500 || matches!(s, 408 | 425 | 429) => {
                 return Stop::Retry(format!("the server answered {s}"))
             }
             Err(ureq::Error::Status(s, _)) => {
@@ -327,6 +338,7 @@ impl Inner {
             }
             Err(e) => return Stop::Retry(crate::Error::from(e).to_string()),
         };
+        let partial = resp.status() == 206;
         let total = match resp.status() {
             // Whatever it sends follows what was read before.
             _ if self.live.is_some() => None,
@@ -342,6 +354,10 @@ impl Inner {
             }
             // The whole file: fine from the start only.
             _ if from == 0 => resp.header("Content-Length").and_then(|l| l.parse().ok()),
+            // It could before: a proxy on the way, this once.
+            _ if self.state.lock().unwrap().ranges => {
+                return Stop::Retry("the server sent the whole file, not the part asked for".into())
+            }
             _ => return Stop::Failed("the server can't seek in this file".into()),
         };
         {
@@ -349,6 +365,7 @@ impl Inner {
             if st.generation == generation && total.is_some() {
                 st.len = total;
             }
+            st.ranges |= partial;
         }
         let mut body = resp.into_reader();
         let mut chunk = vec![0u8; 128 << 10];

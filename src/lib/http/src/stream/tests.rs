@@ -134,6 +134,51 @@ fn a_dropped_connection_is_picked_up_where_it_stopped() {
     assert_eq!(count.load(Ordering::SeqCst), 3);
 }
 
+/// A server (or a proxy on the way) that answers `odd` once, to the
+/// second request: that is no reason to fail a file it was serving. A
+/// Matroska file whose index can't be read makes each skip read
+/// everything up to its target.
+#[test]
+fn a_passing_refusal_is_tried_again() {
+    for odd in [
+        "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 3000000\r\nConnection: close\r\n\r\n",
+    ] {
+        let d = data(3_000_000);
+        let (inner, _) = serve(d.clone(), usize::MAX);
+        let to = inner["http://".len()..].trim_end_matches("/f").to_string();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/f", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                let (mut s, to) = (s.unwrap(), to.clone());
+                std::thread::spawn(move || {
+                    if n == 1 {
+                        for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                            if line.map_or(true, |l| l.is_empty()) {
+                                break;
+                            }
+                        }
+                        let _ = s.write_all(odd.as_bytes());
+                        return;
+                    }
+                    let mut up = std::net::TcpStream::connect(to).unwrap();
+                    let (mut a, mut b) = (s.try_clone().unwrap(), up.try_clone().unwrap());
+                    std::thread::spawn(move || std::io::copy(&mut a, &mut b));
+                    let _ = std::io::copy(&mut up, &mut s);
+                    let _ = s.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        });
+        let mut s = Stream::open(&url, key(), never()).unwrap();
+        assert!(read_n(&mut s, 100) == d[..100]);
+        // Far from what the first connection has sent, if it is slow; the
+        // buffer is dropped so that it is asked for again in any case.
+        s.connect(&mut s.inner.state.lock().unwrap(), 2_900_000);
+        assert!(read_n(&mut s, 1000) == d[2_900_000..2_901_000], "{odd}");
+    }
+}
+
 #[test]
 fn refused_access_fails_at_open() {
     let (url, count) = serve(data(10), usize::MAX);
