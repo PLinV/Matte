@@ -110,9 +110,10 @@ fn m2m_takes_listed_codecs_within_limits() {
 }
 
 /// With H.264 given to a V4L2 M2M decoder and no such device (a PC, a
-/// Pi whose decoder doesn't start), the CPU decodes it, as before.
+/// Pi whose decoder doesn't start), the GPU or the CPU decodes it, as
+/// before.
 #[test]
-fn without_an_m2m_device_h264_is_decoded_in_software() {
+fn without_an_m2m_device_h264_is_decoded_by_another_decoder() {
     let Some(path) = clip(
         "m2m.mkv",
         &["testsrc2=size=640x360:rate=25:duration=1"],
@@ -156,7 +157,8 @@ fn without_an_m2m_device_h264_is_decoded_in_software() {
     assert_eq!(videos, 25);
     let d = m.info().details;
     if !d.hw_driver.starts_with("V4L2 M2M") {
-        assert_eq!(d.frame_format, "yuv420p", "{d:?}");
+        let format = if m.info().hw { "vaapi" } else { "yuv420p" };
+        assert_eq!(d.frame_format, format, "{d:?}");
     }
 }
 
