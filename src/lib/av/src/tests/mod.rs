@@ -1349,6 +1349,29 @@ fn seeks_to_a_frame_decoded_whole() {
 
 mod gpu;
 
+/// A clip read as from a pipe: forwards only, its size unknown.
+struct Pipe(std::io::Cursor<Vec<u8>>);
+impl Source for Pipe {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        std::io::Read::read(&mut self.0, buf).map_err(|e| e.to_string())
+    }
+    fn position(&self) -> u64 {
+        self.0.position()
+    }
+    fn seekable(&self) -> bool {
+        false
+    }
+    fn seek(&mut self, _: u64) {
+        unreachable!()
+    }
+    fn size(&self) -> Option<u64> {
+        None
+    }
+    fn error(&self) -> Option<String> {
+        None
+    }
+}
+
 #[test]
 fn hdr_on_a_pipe_keeps_the_first_keyframe() {
     let Some(path) = clip(
@@ -1375,27 +1398,6 @@ fn hdr_on_a_pipe_keeps_the_first_keyframe() {
     ) else {
         return;
     };
-    struct Pipe(std::io::Cursor<Vec<u8>>);
-    impl Source for Pipe {
-        fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
-            std::io::Read::read(&mut self.0, buf).map_err(|e| e.to_string())
-        }
-        fn position(&self) -> u64 {
-            self.0.position()
-        }
-        fn seekable(&self) -> bool {
-            false
-        }
-        fn seek(&mut self, _: u64) {
-            unreachable!()
-        }
-        fn size(&self) -> Option<u64> {
-            None
-        }
-        fn error(&self) -> Option<String> {
-            None
-        }
-    }
     let pipe = Pipe(std::io::Cursor::new(std::fs::read(path).unwrap()));
     let mut m = Media::open_source(Box::new(pipe), false).unwrap();
     assert_eq!(m.info().transfer, Transfer::Pq);
@@ -1404,4 +1406,44 @@ fn hdr_on_a_pipe_keeps_the_first_keyframe() {
         assert!(matches!(m.next_frame().unwrap(), Frame::Video(_)));
     }
     assert!(matches!(m.next_frame().unwrap(), Frame::End));
+}
+
+#[test]
+fn a_time_base_is_not_a_frame_rate() {
+    // An app's stream (Cobalt's): IVF timed in microseconds, whose header
+    // gives no frame rate. Taken for one, 1000000 fps made every frame late
+    // one microsecond after its time.
+    let Some(path) = clip(
+        "microseconds.ivf",
+        &["testsrc2=size=320x240:rate=60:duration=1"],
+        &[
+            "-c:v",
+            "libvpx-vp9",
+            "-cpu-used",
+            "8",
+            "-deadline",
+            "realtime",
+        ],
+    ) else {
+        return;
+    };
+    let mut b = std::fs::read(&path).unwrap();
+    let u32_at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    let (den, num) = (u32_at(&b, 16) as u64, u32_at(&b, 20) as u64);
+    b[16..20].copy_from_slice(&1_000_000u32.to_le_bytes());
+    b[20..32].fill(0);
+    b[20] = 1;
+    let mut i = 32;
+    while i + 12 <= b.len() {
+        let size = u32_at(&b, i) as usize;
+        let pts = u64::from_le_bytes(b[i + 4..i + 12].try_into().unwrap());
+        b[i + 4..i + 12].copy_from_slice(&(pts * num * 1_000_000 / den).to_le_bytes());
+        i += 12 + size;
+    }
+    // The player opens it when only its first frame is there.
+    b.truncate(32 + 12 + u32_at(&b, 32) as usize);
+    let pipe = Pipe(std::io::Cursor::new(b));
+    let m = Media::open_source(Box::new(pipe), false).unwrap();
+    let (n, d) = m.info().fps;
+    assert_eq!((n, d), (0, 1), "one frame says no rate");
 }

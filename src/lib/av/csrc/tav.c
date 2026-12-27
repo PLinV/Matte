@@ -1307,13 +1307,22 @@ int tav_cover(tav *t, const uint8_t **data) {
     return best->size;
 }
 
+/* A video's frame rate, 0/1 when nothing says it. FFmpeg then gives the
+ * time base's rate: 1000000 for a stream timed in microseconds. */
+static AVRational frame_rate(const AVStream *st) {
+    AVRational r = st->avg_frame_rate.num ? st->avg_frame_rate : st->r_frame_rate;
+    if (r.num <= 0 || r.den <= 0 || av_q2d(r) > 1000)
+        return (AVRational){0, 1};
+    return r;
+}
+
 void tav_info(tav *t, struct tav_info *i) {
     memset(i, 0, sizeof *i);
     i->duration_us = t->fmt->duration > 0 ? t->fmt->duration : 0;
     i->hw = t->hw_active;
     if (t->vi >= 0) {
         AVStream *st = t->fmt->streams[t->vi];
-        AVRational r = st->avg_frame_rate.num ? st->avg_frame_rate : st->r_frame_rate;
+        AVRational r = frame_rate(st);
         i->width = st->codecpar->width;
         i->height = st->codecpar->height;
         i->fps_num = r.num;
