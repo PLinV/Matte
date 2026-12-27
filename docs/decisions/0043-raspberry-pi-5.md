@@ -22,8 +22,10 @@ means changing both defconfigs and running `just kernel-config` for each.
   0045](0045-raspberry-pi-decoding.md)).
 - **No firmware on the boot partition.** The bootloader and the
   VideoCore's firmware are in the EEPROM; the boot partition holds
-  `config.txt`, the kernel, the device trees and the KMS overlay
-  (`vc4-kms-v3d-pi5`). Buildroot's `rpi-firmware` package is kept only to
+  `config.txt`, the kernel, the device trees, the KMS overlay
+  (`vc4-kms-v3d-pi5`) and `bcm2712d0`, which the firmware applies by itself
+  on the SoC's D0 stepping (seen on a Rev 1.1 board): without it the kernel
+  panics as it sets pins. Buildroot's `rpi-firmware` package is kept only to
   install `config.txt`, with no firmware variant.
 - **Its own serial console.** The kernel logs to the 3-pin debug UART
   (`ttyAMA10`). The development variant needs that port for its shell too,

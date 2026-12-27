@@ -2,7 +2,7 @@
 # The Raspberry Pis' boot partition and disk (decision 0054), for
 # board/<board>/post-image.sh:
 #
-#   common/rpi/post-image.sh <board> <overlay.dtbo> <device tree>...
+#   common/rpi/post-image.sh <board> "<overlay.dtbo>..." <device tree>...
 #
 # The boot partition holds the firmware, common.txt (board/<board>/
 # config.txt: the settings), config.txt (written here, later by
@@ -20,7 +20,7 @@
 # layer of a system update, which matte-updated unpacks into a/ or b/.
 set -eu
 BINARIES_DIR="${BINARIES_DIR:?}"
-BOARD="$1"; OVERLAY="$2"; shift 2
+BOARD="$1"; OVERLAYS="$2"; shift 2
 
 if [ ! -f "$BINARIES_DIR/data.ext4" ]; then
     dd if=/dev/zero of="$BINARIES_DIR/data.ext4" bs=1M count=256 status=none
@@ -49,7 +49,9 @@ cp "$BINARIES_DIR/Image" "$SLOT/Image"
 for dtb in "$@"; do
     cp "$BINARIES_DIR/$dtb" "$SLOT/$dtb"
 done
-cp "$BINARIES_DIR/$OVERLAY" "$SLOT/overlays/$OVERLAY"
+for overlay in $OVERLAYS; do
+    cp "$BINARIES_DIR/$overlay" "$SLOT/overlays/$overlay"
+done
 # The firmware loads overlays from the os_prefix folder (a/overlays/) only
 # if a README is there; without it, it looks in /overlays/ and the display
 # overlay is silently skipped: no KMS, a black screen.
