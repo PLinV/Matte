@@ -147,7 +147,6 @@ pub fn parse_eld(text: &str) -> SinkCaps {
     caps
 }
 
-
 /// One HDMI audio pin with its ELD.
 #[derive(Debug, Clone)]
 pub struct HdmiPin {
@@ -167,9 +166,20 @@ impl HdmiPin {
     }
 }
 
+/// The PCM device an HDMI/DP jack control is for: "HDMI/DP,pcm=N Jack"
+/// (HD-Audio), or "HDMI Jack" of a system-on-chip's HDMI port, a card of its
+/// own with one PCM device (the Raspberry Pi's vc4).
+pub(crate) fn hdmi_jack_pcm(name: &str) -> Option<u32> {
+    if name == "HDMI Jack" {
+        return Some(0);
+    }
+    name.strip_prefix("HDMI/DP,pcm=")?
+        .strip_suffix(" Jack")?
+        .parse()
+        .ok()
+}
 
-/// PCM devices of `card` whose HDMI/DP jack reports a screen, from the
-/// "HDMI/DP,pcm=N Jack" controls, in order.
+/// PCM devices of `card` whose HDMI/DP jack reports a screen, in order.
 pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
     let Ok(c) = ctl::Ctl::open(card) else {
         return vec![];
@@ -179,12 +189,7 @@ pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
         .iter()
         .filter(|e| e.iface == ctl::IFACE_CARD)
         .filter_map(|e| {
-            let n = e
-                .name
-                .strip_prefix("HDMI/DP,pcm=")?
-                .strip_suffix(" Jack")?
-                .parse()
-                .ok()?;
+            let n = hdmi_jack_pcm(&e.name)?;
             let on = c.read(e.numid, 1).ok()?.first().copied()? != 0;
             on.then_some(n)
         })
@@ -193,9 +198,17 @@ pub fn connected_hdmi_pcms(card: u32) -> Vec<u32> {
     out
 }
 
-
 /// Find every HDMI pin with a monitor attached.
 pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
+    pins_with(proc_asound, |card| !connected_hdmi_pcms(card).is_empty())
+}
+
+/// `hdmi_pins`, asking `jack` whether a card's HDMI jack reports a screen.
+///
+/// HD-Audio's ELD file says itself whether a monitor is there. A
+/// system-on-chip's (ASoC's hdmi-codec) has no such line, and after the TV
+/// is unplugged it still describes it: there the jack says.
+pub(crate) fn pins_with(proc_asound: &Path, jack: impl Fn(u32) -> bool) -> Vec<HdmiPin> {
     let names = card_names(proc_asound);
     let mut pins = Vec::new();
     let Ok(cards) = std::fs::read_dir(proc_asound) else {
@@ -215,6 +228,9 @@ pub fn hdmi_pins(proc_asound: &Path) -> Vec<HdmiPin> {
             }
             if let Ok(text) = std::fs::read_to_string(f.path()) {
                 let mut caps = parse_eld(&text);
+                if !text.lines().any(|l| l.starts_with("monitor_present")) {
+                    caps.monitor_present = jack(n);
+                }
                 if caps.monitor_present {
                     caps.card = names.get(&n).cloned().unwrap_or_default();
                     // eld#C.P: pin P of codec C.

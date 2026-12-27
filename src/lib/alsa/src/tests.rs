@@ -264,3 +264,50 @@ fn reads_usb_audio_cards() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What ASoC's hdmi-codec writes for a TV on a Raspberry Pi 5: no
+/// "monitor_present" or "eld_valid" line.
+const SOC_ELD: &str = "monitor_name\t\tMi TV
+connection_type\t\tHDMI
+eld_version\t\t[0x2] CEA-861D or below
+manufacture_id\t\t0xa461
+product_id\t\t0x30
+speakers\t\t[0x1] FL/FR
+sad_count\t\t2
+sad0_coding_type\t[0x1] LPCM
+sad0_channels\t\t2
+sad0_rates\t\t[0x1ee0] 32000 44100 48000 88200 96000 176400 192000
+sad0_bits\t\t[0xe] 16 20 24
+sad1_coding_type\t[0x2] AC-3
+sad1_channels\t\t6
+sad1_rates\t\t[0xe0] 32000 44100 48000
+";
+
+#[test]
+fn a_raspberry_pi_tv_is_there_when_its_jack_says_so() {
+    let dir = std::env::temp_dir().join(format!("matte-soc-eld-{}", std::process::id()));
+    for card in ["card0", "card1"] {
+        std::fs::create_dir_all(dir.join(card)).unwrap();
+    }
+    std::fs::write(dir.join("card0/eld#0"), SOC_ELD).unwrap();
+    // The other port still describes the TV that was unplugged from it.
+    std::fs::write(dir.join("card1/eld#0"), SOC_ELD).unwrap();
+    let pins = hdmi::pins_with(&dir, |card| card == 0);
+    // An HD-Audio card says itself: its jack isn't asked.
+    std::fs::write(dir.join("card1/eld#0"), ELD).unwrap();
+    let hda = hdmi::pins_with(&dir, |_| false);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(pins.iter().map(|p| p.card).collect::<Vec<_>>(), [0]);
+    assert_eq!(pins[0].device_id(), "hdmi:a4610030:Mi TV");
+    assert_eq!(pins[0].caps.pcm_max_channels, 2);
+    assert_eq!(pins[0].caps.bitstreams, ["ac3"]);
+    assert_eq!(hda.iter().map(|p| p.card).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn hdmi_jacks_name_their_pcm_device() {
+    assert_eq!(hdmi::hdmi_jack_pcm("HDMI/DP,pcm=3 Jack"), Some(3));
+    assert_eq!(hdmi::hdmi_jack_pcm("HDMI Jack"), Some(0));
+    assert_eq!(hdmi::hdmi_jack_pcm("Headphone Jack"), None);
+}
