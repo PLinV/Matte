@@ -226,15 +226,20 @@ impl Pipeline {
     /// each on its own thread: each may be on a server. `closed`: the title
     /// was closed meanwhile, give up.
     pub(super) fn custom(input: CustomInput, closed: Cancel) -> Result<Self, String> {
+        // With sidecar subtitles the shell names the same container for
+        // both tracks. Share its demuxer, including its seek and read-ahead.
+        // Match the whole spec (headers, timing and format included).
+        let shared = matches!(input.audio.as_slice(), [a] if input.video.as_ref() == Some(&a.source));
         let (video_media, audio_media) = std::thread::scope(|scope| {
             let closed = &closed;
             let video = input
                 .video
                 .as_ref()
-                .map(|v| scope.spawn(move || open_part(v, closed, true, false)));
+                .map(|v| scope.spawn(move || open_part(v, closed, true, shared)));
             let audio: Vec<_> = input
                 .audio
                 .iter()
+                .filter(|_| !shared)
                 .map(|a| scope.spawn(move || open_part(&a.source, closed, false, true)))
                 .collect();
             let join = |h: std::thread::ScopedJoinHandle<'_, Result<Media, String>>| {
@@ -264,6 +269,13 @@ impl Pipeline {
             .or((!input.audio.is_empty()).then_some(0));
         let mut audio = None;
         let mut tracks = Vec::new();
+        if shared {
+            let info = parts[0].media.info();
+            if info.audio.is_some() {
+                audio = video;
+                tracks.push(audio_track(0, &input.audio[0], Some(info)));
+            }
+        }
         for (n, (spec, media)) in input.audio.iter().zip(audio_media).enumerate() {
             let media = match media {
                 Ok(m) => Some(m),
@@ -451,7 +463,7 @@ impl Pipeline {
             (None, Some(a)) => self.parts[a].media.info(),
             (None, None) => unreachable!("a custom input has video or audio"),
         };
-        if let (Some(_), Some(a)) = (self.video, self.audio) {
+        if let (Some(_), Some(a)) = (self.video, self.audio.filter(|&a| Some(a) != self.video)) {
             let ai = self.parts[a].media.info();
             let (vc, ac) = (i.details.container.clone(), ai.details.container.clone());
             i.details.container = if vc == ac { vc } else { format!("{vc} + {ac}") };

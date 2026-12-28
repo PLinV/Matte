@@ -15,7 +15,8 @@
 The shell gives the playback a custom input (`PlayerInput::Custom`,
 decision 0027): the video, each sound and each subtitle a source, all sent
 the call's headers. Without `audio` and `subtitles` nothing changes: `url`
-is a container, as before.
+is a container, as before. With subtitles alone, the video and its own
+sound share one demuxer. They read and seek the film once.
 
 **Why.** Streaming services keep the video and each language's sound
 apart (adaptive streaming), and captions in files of their own. YouTube

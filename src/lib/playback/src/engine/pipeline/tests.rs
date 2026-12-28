@@ -725,6 +725,56 @@ fn a_subtitle_on_a_server_is_fetched_without_holding_up_the_decode_thread() {
 }
 
 #[test]
+fn sidecar_subtitles_share_the_films_demuxer() {
+    let Some(uri) = make(
+        "shared.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=128x72:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=3",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+        ],
+    ) else {
+        return;
+    };
+    let source = SourceSpec::new(uri.clone());
+    let mut i = CustomInput {
+        video: Some(source.clone()),
+        audio: vec![AudioSpec {
+            source,
+            ..audio(uri, "eng", true)
+        }],
+        subtitles: vec![sub(srt("shared.srt", "Test"), "eng", vec![])],
+        ..Default::default()
+    };
+    let mut p = Pipeline::custom(i.clone(), Arc::new(|| false)).unwrap();
+    assert_eq!(p.parts.len(), 1);
+    assert_eq!(p.audio, Some(0));
+    assert_eq!(p.video, Some(0));
+    assert_eq!(p.tracks().len(), 2);
+    p.seek(1_000_000).unwrap();
+    let (mut video, mut sound) = (false, false);
+    while !(video && sound) {
+        match p.next_frame().unwrap() {
+            Frame::Video(_) => video = true,
+            Frame::Audio(_) => sound = true,
+            Frame::End => panic!("missing track after seek"),
+        }
+    }
+    i.audio[0].source.offset_ms = 25;
+    let separate = Pipeline::custom(i, Arc::new(|| false)).unwrap();
+    assert_eq!(separate.parts.len(), 2);
+}
+
+#[test]
 fn subtitle_sources_are_capped() {
     let Some((v, a1, a2)) = clips() else { return };
     let big =
