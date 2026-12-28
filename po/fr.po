@@ -5301,12 +5301,16 @@ msgid "Decoder"
 msgstr "Décodeur"
 
 #: src/bin/shell/src/app/player/info.rs
-msgid "Conversion"
-msgstr "Conversion"
-
-#: src/bin/shell/src/app/player/info.rs
 msgid "{} on a display plane, to {} × {} by the display (no copy)"
 msgstr "{} sur un plan d'affichage, en {} × {} par l'écran (sans copie)"
+
+#: src/bin/shell/src/app/player/info.rs
+msgid "{} on a display plane, to {} × {} by the display"
+msgstr "{} sur un plan d'affichage, en {} × {} par l'écran"
+
+#: src/bin/shell/src/app/player/info.rs
+msgid "Conversion"
+msgstr "Conversion"
 
 #: src/bin/shell/src/app/player/info.rs
 msgid " · the display refused its plane: {}"

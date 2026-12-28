@@ -125,6 +125,7 @@ pub(super) const YUV: &str = r#"#version 300 es
 precision highp float;
 uniform sampler2D tex_y;
 uniform sampler2D tex_uv;
+uniform sampler2D tex_v;
 uniform float code_scale;  // texture value to code value
 uniform vec3 offsets;      // Y, Cb, Cr codes taken off
 uniform vec3 ranges;       // and the span they are divided by
@@ -134,7 +135,7 @@ uniform int profile;       // tone mapping curve
 uniform float peak;        // content's peak (nits)
 uniform int bt2020;        // primaries to convert to BT.709
 uniform float chroma_shift; // left-sited chroma: half a luma pixel, in uv
-uniform int xv30;          // tex_y holds Cb, Y, Cr (XV30 as RGB10_A2)
+uniform int xv30;          // 0 semi-planar (NV12/P010), 1 packed XV30, 2 planar (YU12/S010)
 in vec2 uv;
 out vec4 color;
 
@@ -195,10 +196,14 @@ float curve(float l, float pk) {
 void main() {
     float y;
     vec2 c;
-    if (xv30 != 0) {
+    if (xv30 == 1) {
         vec3 t = texture(tex_y, uv).rgb * code_scale;
         y = t.g;
         c = t.rb;
+    } else if (xv30 == 2) {
+        vec2 cuv = uv + vec2(chroma_shift, 0.0);
+        y = texture(tex_y, uv).r * code_scale;
+        c = vec2(texture(tex_uv, cuv).r, texture(tex_v, cuv).r) * code_scale;
     } else {
         y = texture(tex_y, uv).r * code_scale;
         // 4:2:0 chroma of MPEG codecs sits on the even luma columns, not
@@ -315,6 +320,7 @@ pub(super) const YUV_UNIFORMS: &[&str] = &[
     "bt2020",
     "chroma_shift",
     "xv30",
+    "tex_v",
 ];
 
 pub(super) unsafe fn program(
@@ -455,7 +461,7 @@ mod tests {
     fn the_external_shader_samples_only_external_textures() {
         let s = yuv_external();
         assert!(s.starts_with("#version 300 es\n#extension GL_OES_EGL_image_external_essl3"));
-        assert_eq!(s.matches("uniform highp samplerExternalOES tex_").count(), 2);
+        assert_eq!(s.matches("uniform highp samplerExternalOES tex_").count(), 3);
         assert!(!s.contains("sampler2D"));
     }
 

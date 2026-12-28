@@ -324,3 +324,110 @@ fn av1_plays_on_the_gpu_or_the_cpu() {
         }
     }
 }
+
+/// Software-decoded YUV frames can use a display plane when the shell reports
+/// its KMS card and a matching YUV fourcc (`YU12`/`NV12` for 8-bit,
+/// `S010`/`P010` for 10-bit). Missing formats or card open failures fall back
+/// cleanly to CPU pixels.
+#[test]
+fn software_planes_check_formats_and_fall_back_on_error() {
+    let Some(sdr) = clip(
+        "sw-plane-sdr.mkv",
+        &["testsrc2=size=640x360:rate=30:duration=0.2"],
+        &["-pix_fmt", "yuv420p", "-c:v", "libvpx-vp9", "-deadline", "realtime"],
+    ) else {
+        return;
+    };
+    let sdr = sdr.to_str().unwrap();
+    let yu12 = u32::from_le_bytes(*b"YU12");
+    let s010 = u32::from_le_bytes(*b"S010");
+    let xr24 = u32::from_le_bytes(*b"XR24");
+
+    // No plane device configured -> blocked as decoded in software.
+    let mut m = Media::open_with(
+        sdr,
+        &OpenOptions {
+            plane_device: Some((String::new(), vec![])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    m.set_video_output(640, 360);
+    while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+    assert_eq!(m.plane_blocker().as_deref(), Some("decoded in software"));
+    assert!(!m.plane_needs_drain());
+
+    // Plane only accepts RGB -> blocked.
+    let mut m = Media::open_with(
+        sdr,
+        &OpenOptions {
+            plane_device: Some(("/dev/dri/nonexistent-card".into(), vec![xr24])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    m.set_video_output(640, 360);
+    while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+    assert_eq!(m.plane_blocker().as_deref(), Some("decoded in software"));
+
+    // Plane accepts YU12 -> unblocked until exporting fails to open the card,
+    // after which the failure reason is remembered for fallback to pixels.
+    let mut m = Media::open_with(
+        sdr,
+        &OpenOptions {
+            plane_device: Some(("/dev/dri/nonexistent-card".into(), vec![yu12])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    m.set_video_output(640, 360);
+    while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+    assert_eq!(m.plane_blocker(), None);
+    let err = m.video_plane(0).unwrap().unwrap_err();
+    assert!(err.contains("can't open"), "{err}");
+    assert_eq!(m.plane_blocker().as_deref(), Some(err.as_str()));
+
+    // 10-bit PQ clip: needs S010 or P010 on the plane (YU12 alone isn't enough).
+    let Some(hdr) = clip(
+        "sw-plane-hdr.mkv",
+        &["testsrc2=size=640x360:rate=24:duration=0.2"],
+        &[
+            "-pix_fmt",
+            "yuv420p10le",
+            "-c:v",
+            "libx265",
+            "-x265-params",
+            "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+            "-preset",
+            "ultrafast",
+        ],
+    ) else {
+        return;
+    };
+    let hdr = hdr.to_str().unwrap();
+    let mut m = Media::open_with(
+        hdr,
+        &OpenOptions {
+            plane_device: Some(("/dev/dri/nonexistent-card".into(), vec![yu12])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    m.set_video_output(640, 360);
+    m.set_hdr_output(Transfer::Pq);
+    while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+    assert_eq!(m.plane_blocker().as_deref(), Some("decoded in software"));
+
+    let mut m = Media::open_with(
+        hdr,
+        &OpenOptions {
+            plane_device: Some(("/dev/dri/nonexistent-card".into(), vec![yu12, s010])),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    m.set_video_output(640, 360);
+    m.set_hdr_output(Transfer::Pq);
+    while !matches!(m.next_frame().unwrap(), Frame::Video(_)) {}
+    assert_eq!(m.plane_blocker(), None);
+}

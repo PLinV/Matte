@@ -160,21 +160,20 @@ impl VideoLayer {
         let s = *table
             .get(i)
             .ok_or_else(|| format!("surface {i} isn't in the player's table"))?;
-        if s.planes < 2 {
+        let n = (s.planes as usize).min(4);
+        if n < 2 {
             return Err(format!("{} in {} plane", fourcc_name(s.fourcc), s.planes));
         }
         let pidfd = self.pidfd.as_ref().ok_or("not a plane ring")?;
-        let fds = take_fds(pidfd, &s.fds[..2])?;
-        let surface = c.import(
-            (s.width, s.height),
-            s.fourcc,
-            s.modifier,
-            [0, 1].map(|p| DmabufPlane {
+        let fds = take_fds(pidfd, &s.fds[..n])?;
+        let planes: Vec<_> = (0..n)
+            .map(|p| DmabufPlane {
                 fd: fds[p].as_fd(),
                 offset: s.offsets[p],
                 pitch: s.pitches[p],
-            }),
-        )?;
+            })
+            .collect();
+        let surface = c.import((s.width, s.height), s.fourcc, s.modifier, &planes)?;
         self.gl_surfaces[i] = Some(surface);
         Ok(())
     }

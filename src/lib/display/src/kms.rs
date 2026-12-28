@@ -97,6 +97,10 @@ pub struct DisplayInfo {
     /// The render node that draws and decodes for this card (decision
     /// 0044), if there is one.
     pub render_node: Option<std::path::PathBuf>,
+    /// The KMS card device (`/dev/dri/card2`) opened for this display.
+    pub card_node: Option<std::path::PathBuf>,
+    /// DRM fourccs the chosen video plane accepts (empty without planes).
+    pub plane_formats: Vec<u32>,
     /// The connector's `max bpc` property: its value and the most the
     /// driver allows. `None` without the property (no deep colour).
     pub max_bpc: Option<(u64, u64)>,
@@ -324,6 +328,8 @@ impl KmsDisplay {
                 vrr_capable,
                 driver,
                 render_node: gpu.render_node,
+                card_node: Some(path.to_path_buf()),
+                plane_formats: planes.as_ref().map_or_else(Vec::new, |p| p.formats.clone()),
                 max_bpc,
                 hdr_metadata,
                 video_planes: planes.is_some(),

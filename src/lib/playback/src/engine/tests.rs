@@ -1262,3 +1262,18 @@ fn live_wav_header() -> Vec<u8> {
     h.extend_from_slice(b"data\xff\xff\xff\xff");
     h
 }
+
+#[test]
+fn software_plane_rings_buffer_100ms_ahead_bounded_by_hold_bank() {
+    use super::decode::plane_slots;
+    use super::{HOLD_BANK, PLANE_SLOTS};
+    // Hardware planes stay at PLANE_SLOTS (bounded by extra_hw_frames).
+    assert_eq!(plane_slots(true, 16_667), PLANE_SLOTS);
+    assert_eq!(plane_slots(true, 41_667), PLANE_SLOTS);
+    // Software planes keep ~100 ms buffered ahead, clamped to [PLANE_SLOTS, HOLD_BANK].
+    assert_eq!(plane_slots(false, 16_666), 7);
+    assert_eq!(plane_slots(false, 16_683), 6);
+    assert_eq!(plane_slots(false, 33_333), 4);
+    assert_eq!(plane_slots(false, 41_667), PLANE_SLOTS);
+    assert_eq!(plane_slots(false, 4_000), HOLD_BANK);
+}

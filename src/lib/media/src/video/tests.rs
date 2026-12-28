@@ -250,3 +250,36 @@ fn clock_round_trips() {
     assert_eq!(r.clock(), c);
     assert_eq!(r.clock().at(1_000_100), 5_001_000_000);
 }
+
+#[test]
+fn shown_count_tracks_plane_slots_until_flip() {
+    let w = Ring::create_planes(1920, 1080, 4).unwrap();
+    let r = Ring::open(w.path()).unwrap();
+    assert_eq!(w.shown_count(), 0);
+    let f = PlaneFrame {
+        surface: 0,
+        src: [0, 0, 1920, 1080],
+        dst: (0, 0, 1920, 1080),
+        encoding: Encoding::Bt709,
+        full_range: false,
+        subtitles: None,
+        hdr: None,
+    };
+    for ms in [16, 33] {
+        let i = w.acquire().unwrap();
+        w.publish_plane(i, &f, ms * 1_000_000, 0);
+    }
+    let Pick::Show { slot: a, dropped: 0 } = r.pick(16_000_000, false) else {
+        panic!()
+    };
+    assert_eq!(w.shown_count(), 1);
+    let Pick::Show { slot: b, dropped: 0 } = r.pick(33_000_000, false) else {
+        panic!()
+    };
+    assert_eq!(w.shown_count(), 2);
+    r.release_shown_except(b);
+    assert_eq!(w.shown_count(), 1);
+    assert_ne!(a, b);
+    r.release_shown();
+    assert_eq!(w.shown_count(), 0);
+}

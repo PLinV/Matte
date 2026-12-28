@@ -91,6 +91,13 @@ impl Media {
         let hw_device = hw_device()
             .map(|d| CString::new(d).map_err(|e| e.to_string()))
             .transpose()?;
+        let (plane_card, plane_formats) = match &o.plane_device {
+            Some((card, fmts)) => (Some(card.clone()), fmts.clone()),
+            None => plane_device(),
+        };
+        let plane_card = plane_card
+            .map(|c| CString::new(c).map_err(|e| e.to_string()))
+            .transpose()?;
         let m2m = m2m_codecs();
         let m2m_names = m2m
             .iter()
@@ -129,6 +136,15 @@ impl Media {
             },
             n_no_software: no_software.len() as c_int,
             probe_bytes: o.probe_bytes.unwrap_or(0) as c_int,
+            plane_card: plane_card
+                .as_ref()
+                .map_or(std::ptr::null(), |c| c.as_ptr()),
+            plane_formats: if plane_formats.is_empty() {
+                std::ptr::null()
+            } else {
+                plane_formats.as_ptr()
+            },
+            n_plane_formats: plane_formats.len() as c_int,
         };
         let mut err = [0 as c_char; 256];
         let t = unsafe { tav_open_ex(url, io, &raw, err.as_mut_ptr(), err.len() as c_int) };
@@ -430,8 +446,8 @@ impl Media {
     }
 
     /// Why the last video frame can't go on a display plane (software
-    /// decoding, HDR the GPU can't tone-map: HLG, a curve other than
-    /// Natural, a driver without it), or None.
+    /// decoding without a usable plane format, HDR the GPU can't tone-map),
+    /// or None.
     pub fn plane_blocker(&mut self) -> Option<String> {
         let mut why = [0 as c_char; 128];
         let r = unsafe { tav_plane_blocker(self.t, why.as_mut_ptr(), why.len() as c_int) };
@@ -440,6 +456,13 @@ impl Media {
                 .to_string_lossy()
                 .into_owned()
         })
+    }
+
+    /// Whether exporting the last video frame on a plane will replace the
+    /// software surface table (new resolution or format): callers wait for
+    /// queued plane frames to drain first.
+    pub fn plane_needs_drain(&mut self) -> bool {
+        unsafe { tav_plane_needs_drain(self.t) != 0 }
     }
 
     /// The last audio frame, interleaved, in the format set_audio_output

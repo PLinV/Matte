@@ -8,6 +8,8 @@ mod video;
 pub(super) use audio::Merger;
 use audio::queue_audio;
 use video::make_ring;
+#[cfg(test)]
+pub(super) use video::plane_slots;
 
 pub(super) fn decode_loop(sh: Arc<Shared>, media: Pipeline) {
     Decoder::new(sh, media).run();

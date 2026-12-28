@@ -5300,11 +5300,15 @@ msgid "Decoder"
 msgstr ""
 
 #: src/bin/shell/src/app/player/info.rs
-msgid "Conversion"
+msgid "{} on a display plane, to {} × {} by the display (no copy)"
 msgstr ""
 
 #: src/bin/shell/src/app/player/info.rs
-msgid "{} on a display plane, to {} × {} by the display (no copy)"
+msgid "{} on a display plane, to {} × {} by the display"
+msgstr ""
+
+#: src/bin/shell/src/app/player/info.rs
+msgid "Conversion"
 msgstr ""
 
 #: src/bin/shell/src/app/player/info.rs

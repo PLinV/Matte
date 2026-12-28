@@ -82,6 +82,9 @@ pub(crate) struct RawOpenOpts {
     pub(crate) no_software: *const *const c_char,
     pub(crate) n_no_software: c_int,
     pub(crate) probe_bytes: c_int,
+    pub(crate) plane_card: *const c_char,
+    pub(crate) plane_formats: *const u32,
+    pub(crate) n_plane_formats: c_int,
 }
 
 /// `tav_m2m` (tav.h).
@@ -146,6 +149,7 @@ extern "C" {
     ) -> c_int;
     pub(crate) fn tav_plane_release_one(t: *mut tav, hold: c_int);
     pub(crate) fn tav_plane_blocker(t: *mut tav, why: *mut c_char, len: c_int) -> c_int;
+    pub(crate) fn tav_plane_needs_drain(t: *mut tav) -> c_int;
     pub(crate) fn tav_m2m_takes(
         m2m: *const RawM2m,
         n: c_int,

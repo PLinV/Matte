@@ -10,7 +10,7 @@ use glow::HasContext;
 pub(super) struct Saved {
     program: Option<glow::Program>,
     active: i32,
-    tex: [Option<glow::Texture>; 2],
+    tex: [Option<glow::Texture>; 3],
     blend: bool,
     blend_func: [i32; 4],
     scissor: bool,
@@ -29,7 +29,7 @@ impl Compositor {
     pub(super) unsafe fn save(&self) -> Saved {
         let gl = &self.gl;
         let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE);
-        let mut tex = [None; 2];
+        let mut tex = [None; 3];
         for (i, t) in tex.iter_mut().enumerate() {
             gl.active_texture(glow::TEXTURE0 + i as u32);
             *t = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
@@ -287,6 +287,7 @@ impl Compositor {
                 gl.uniform_4_f32(p.loc[2].as_ref(), x, y, w, h);
                 gl.uniform_1_i32(p.loc[3].as_ref(), 0);
                 gl.uniform_1_i32(p.loc[4].as_ref(), 0);
+                gl.uniform_1_i32(p.loc[15].as_ref(), 0);
                 gl.uniform_1_f32(p.loc[5].as_ref(), 1023.0);
                 Self::yuv_uniforms(gl, p, draw, 10);
                 gl.uniform_1_f32(p.loc[13].as_ref(), 0.0);
@@ -319,6 +320,10 @@ impl Compositor {
         gl.bind_texture(target, Some(s.y.texture));
         gl.active_texture(glow::TEXTURE1);
         gl.bind_texture(target, Some(s.uv.texture));
+        if let Some(v) = &s.v {
+            gl.active_texture(glow::TEXTURE2);
+            gl.bind_texture(target, Some(v.texture));
+        }
         let (sw, sh) = (s.size.0 as f32, s.size.1 as f32);
         gl.uniform_2_f32(p.loc[0].as_ref(), screen.0 as f32, screen.1 as f32);
         gl.uniform_4_f32(
@@ -337,16 +342,17 @@ impl Compositor {
         );
         gl.uniform_1_i32(p.loc[3].as_ref(), 0);
         gl.uniform_1_i32(p.loc[4].as_ref(), 1);
-        // R16 holds P010's 10 bits at the top of 16.
+        gl.uniform_1_i32(p.loc[15].as_ref(), if s.v.is_some() { 2 } else { 1 });
+        // P010/P030 hold 10 bits at the top of 16; S010 holds them in the low 10 bits.
         let (bits, scale) = if s.ten_bit {
-            (10, 65535.0 / 64.0)
+            (10, if s.lsb_ten_bit { 65535.0 } else { 65535.0 / 64.0 })
         } else {
             (8, 255.0)
         };
         gl.uniform_1_f32(p.loc[5].as_ref(), scale);
         Self::yuv_uniforms(gl, p, d, bits);
         gl.uniform_1_f32(p.loc[13].as_ref(), 0.5 / sw);
-        gl.uniform_1_i32(p.loc[14].as_ref(), 0);
+        gl.uniform_1_i32(p.loc[14].as_ref(), if s.v.is_some() { 2 } else { 0 });
         es.quad(gl);
         // `save` keeps the 2D bindings only; nothing else uses these.
         if s.external {

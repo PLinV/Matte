@@ -54,8 +54,11 @@ const R8: u32 = u32::from_le_bytes(*b"R8  ");
 const GR88: u32 = u32::from_le_bytes(*b"GR88");
 const R16: u32 = u32::from_le_bytes(*b"R16 ");
 const GR1616: u32 = u32::from_le_bytes(*b"GR32");
+pub const YU12: u32 = u32::from_le_bytes(*b"YU12");
 pub const NV12: u32 = u32::from_le_bytes(*b"NV12");
 pub const P010: u32 = u32::from_le_bytes(*b"P010");
+/// 3-plane 10-bit LSB-aligned 4:2:0 (`AV_PIX_FMT_YUV420P10LE`).
+pub const S010: u32 = u32::from_le_bytes(*b"S010");
 /// 10 bits packed three to 32 bits: the Raspberry Pis' decoders, in
 /// Broadcom's SAND layout only.
 pub const P030: u32 = u32::from_le_bytes(*b"P030");
@@ -100,12 +103,16 @@ impl RgbaImage {
     }
 }
 
-/// A decoder surface imported for drawing: its luma and chroma planes.
+/// A decoder surface imported for drawing: its luma and chroma planes
+/// (2-plane semi-planar `y` + `uv`, or 3-plane planar `y` + `u` in `uv` + `v`).
 pub struct Surface {
     y: Plane,
     uv: Plane,
+    v: Option<Plane>,
     size: (u32, u32),
     ten_bit: bool,
+    /// 10-bit samples sit in the low 10 bits of 16 (`S010`), not the high 10 (`P010`).
+    lsb_ten_bit: bool,
     /// Its textures are external ones (SAND).
     external: bool,
 }
@@ -341,29 +348,34 @@ impl Compositor {
         self.es == Es::Three
     }
 
-    /// Import a decoder surface (NV12 or P010, `planes[0]` luma,
-    /// `planes[1]` chroma; NV12 or P030 in Broadcom's SAND layout), for
-    /// [`Frame::Yuv`]. The context must be current.
+    /// Import a decoder surface (`NV12`, `P010`, `YU12`, `S010`; or `NV12`
+    /// and `P030` in Broadcom's SAND layout), for [`Frame::Yuv`]. The
+    /// context must be current.
     pub fn import(
         &mut self,
         size: (u32, u32),
         fourcc: u32,
         modifier: u64,
-        planes: [DmabufPlane<'_>; 2],
+        planes: &[DmabufPlane<'_>],
     ) -> Result<Surface, String> {
         let external = is_sand128(modifier);
         if external && self.yuv_external.is_none() {
             return Err("can't draw Broadcom's SAND layout without external textures".into());
         }
-        let (luma, chroma, ten_bit) = match fourcc {
-            NV12 => (R8, GR88, false),
+        let (luma, chroma, third, ten_bit, lsb_ten_bit) = match fourcc {
+            NV12 => (R8, GR88, None, false, false),
+            YU12 if !external => (R8, R8, Some(R8), false, false),
             // Mesa's v3d untiles the 10 bits of each plane to the top of
             // 16, as in P010.
-            P030 if external => (R16, GR1616, true),
-            P010 if !self.ten_bit() => {
-                return Err("can't draw P010 with OpenGL ES 2".into());
+            P030 if external => (R16, GR1616, None, true, false),
+            P010 | S010 if !self.ten_bit() => {
+                return Err(format!(
+                    "can't draw {} with OpenGL ES 2",
+                    String::from_utf8_lossy(&fourcc.to_le_bytes())
+                ));
             }
-            P010 => (R16, GR1616, true),
+            P010 => (R16, GR1616, None, true, false),
+            S010 if !external => (R16, R16, Some(R16), true, true),
             f => {
                 return Err(format!(
                     "can't draw {}",
@@ -371,6 +383,14 @@ impl Compositor {
                 ))
             }
         };
+        let need = if third.is_some() { 3 } else { 2 };
+        if planes.len() < need {
+            return Err(format!(
+                "{} needs {need} planes, got {}",
+                String::from_utf8_lossy(&fourcc.to_le_bytes()),
+                planes.len()
+            ));
+        }
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
         let target = if external {
             TEXTURE_EXTERNAL
@@ -385,11 +405,24 @@ impl Compositor {
                 return Err(e);
             }
         };
+        let v = match third {
+            Some(fmt) => match self.plane(half, fmt, modifier, &[planes[2]], target) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    self.dead.push(y.texture);
+                    self.dead.push(uv.texture);
+                    return Err(e);
+                }
+            },
+            None => None,
+        };
         Ok(Surface {
             y,
             uv,
+            v,
             size,
             ten_bit,
+            lsb_ten_bit,
             external,
         })
     }
@@ -510,6 +543,9 @@ impl Compositor {
     pub fn release(&mut self, s: Surface) {
         self.dead.push(s.y.texture);
         self.dead.push(s.uv.texture);
+        if let Some(v) = s.v {
+            self.dead.push(v.texture);
+        }
     }
 }
 

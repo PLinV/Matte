@@ -84,3 +84,25 @@ software), and the player's code builds with and without VA-API. On a Pi:
   a Pi 5; the Pi 4's older V3D is still to be tried).
 
 Later: H.264 on the Pi 4 if the CPU turns out short.
+
+## Software-decoded codecs on Raspberry Pi 5
+
+The Pi 5 has no hardware decoder for VP9, AV1 or H.264: those decode on its
+four Cortex-A76 cores. Going through CPU YCbCr-to-RGB conversion (`swscale`)
+and GPU composition (`v3d`) left 1080p60 VP9 dropping ~15% of frames and
+1440p60 unusable. Exporting software-decoded YCbCr frames as linear `YU12`
+(8-bit) and `S010` (10-bit) dumb buffers onto `vc4`'s display plane
+([decision 0017](0017-video-planes.md)) moves scaling and YCbCr conversion
+to the HVS with zero CMA allocation:
+
+- **1080p60 and 1440p60 VP9 (8-bit SDR)**: sustained with 0 dropped frames
+  (pure CPU decode ~206 fps at 1080p60, ~90 fps at 1440p60).
+- **4K30 and 4K60 VP9**: CPU-decode-limited (real YouTube 4K30 averages
+  ~30 fps with 1 s dips to ~25 fps before plane copy; 4K60 caps at ~38 fps).
+- **AV1 (`dav1d`) and 10-bit VP9 HDR**: more than 2× slower than 8-bit VP9
+  on the CPU (1440p60 AV1 ~38–43 fps, 1440p60 10-bit VP9 ~53.5 fps).
+
+Apps that query `dev.mattetv.player.v1.Decoders` ([decision 0067](0067-what-the-box-decodes.md))
+see `vp9` and `av1` as software-only on the Pi 5 and can cap default
+selection to 1440p60 8-bit SDR VP9 while leaving hardware-accelerated PCs
+at 4K60 HDR/AV1.

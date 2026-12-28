@@ -82,6 +82,8 @@ impl app::Host for FakeTv {
                 .flatten(),
             driver: if self.gpu_vrr { "amdgpu" } else { "i915" }.into(),
             render_node: None,
+            card_node: None,
+            plane_formats: Vec::new(),
             gpu_compose: false,
             gpu_tone_map: false,
             ui_renderer: "CPU · a headless run".into(),

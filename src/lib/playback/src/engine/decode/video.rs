@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Ring slot count for plane rings: hardware planes stay bounded by
+/// `extra_hw_frames` (`PLANE_SLOTS`), while software planes allocate their
+/// own linear buffers to keep ~100 ms buffered ahead up to `HOLD_BANK`.
+pub(crate) fn plane_slots(hw: bool, frame_us: i64) -> usize {
+    if hw {
+        PLANE_SLOTS
+    } else {
+        (100_000 / frame_us.max(1) as usize + 1).clamp(PLANE_SLOTS, HOLD_BANK)
+    }
+}
+
 /// A new frame ring of `kind` for the screen `out` (so no frame made for
 /// the old one is shown), keeping the generation and clock; the shell is
 /// told to show it. False if it can't be made.
@@ -16,7 +27,7 @@ pub(super) fn make_ring(
 ) -> bool {
     let (w, h, signal, _, shell_tone_map) = out;
     let slots = match kind {
-        Kind::Planes => PLANE_SLOTS,
+        Kind::Planes => plane_slots(media.info().hw, frame_us),
         // Within the memory budget, but at least 100 ms ahead (a full ring
         // holds up the demuxer, and so the sound, too).
         Kind::Pixels => {
@@ -155,6 +166,14 @@ impl Decoder {
         let Some(ring) = self.sh.ring.lock().unwrap().clone() else {
             return;
         };
+        // A software plane resolution/format switch replaces the surface
+        // table: wait until earlier queued frames have been picked and
+        // flipped so their surface indices stay valid.
+        if ring.kind() == Kind::Planes && self.media.plane_needs_drain() {
+            if !self.drain_ring(&ring) {
+                return;
+            }
+        }
         // Wait for a free slot: the shell frees them as it shows frames.
         let Some(slot) = self.free_slot(&ring) else { return };
         // A slot of this ring coming back means the screen has moved
@@ -267,6 +286,43 @@ impl Decoder {
             // The shell frees one a refresh: check a few times a frame.
             std::thread::sleep(self.slot_wait);
         }
+    }
+
+    /// Wait until every queued plane frame has been picked and flipped so
+    /// the surface table can be replaced cleanly. False if interrupted.
+    fn drain_ring(&self, ring: &Arc<Ring>) -> bool {
+        let mut waited = false;
+        while ring.queued() > 0 || ring.shown_count() > 1 {
+            if self.sh.interrupted()
+                || self
+                    .sh
+                    .ring
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_none_or(|r| !Arc::ptr_eq(r, ring))
+                || *self.sh.out_size.lock().unwrap() != self.out_size
+            {
+                return false;
+            }
+            if self.sh.audio.lock().unwrap().chunks.is_empty() {
+                self.sh.play_without_sound(self.gen);
+            }
+            waited = true;
+            std::thread::sleep(self.slot_wait);
+        }
+        if waited || ring.shown_count() > 0 {
+            std::thread::sleep(self.slot_wait);
+        }
+        !self.sh.interrupted()
+            && self
+                .sh
+                .ring
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|r| Arc::ptr_eq(r, ring))
+            && *self.sh.out_size.lock().unwrap() == self.out_size
     }
 
     /// The frame into `slot` as a display plane's surface, with its

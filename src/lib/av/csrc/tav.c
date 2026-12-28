@@ -35,7 +35,11 @@ typedef unsigned int VASurfaceID;
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <dlfcn.h>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <linux/dma-buf.h>
 #include <math.h>
 #include <libavutil/pixdesc.h>
 #include <stdarg.h>
@@ -44,6 +48,13 @@ typedef unsigned int VASurfaceID;
 #include <dirent.h>
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+
+#define DRM_FOURCC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
+#define FOURCC_YU12 DRM_FOURCC('Y', 'U', '1', '2')
+#define FOURCC_NV12 DRM_FOURCC('N', 'V', '1', '2')
+#define FOURCC_S010 DRM_FOURCC('S', '0', '1', '0')
+#define FOURCC_P010 DRM_FOURCC('P', '0', '1', '0')
 
 /* Decoding errors in a row (one decoder) before a title is given up on:
  * a few seconds of video that won't decode at all. */
@@ -145,6 +156,22 @@ struct tav {
     AVBufferRef *gpool;
     uint64_t ggen;
     AVFrame *held[TAV_MAX_HELD];
+    /* Software-decoded YUV on a display plane: linear dumb buffers allocated
+     * on `plane_card` and exported as DMA-BUFs. */
+    char plane_card[128];
+    uint32_t plane_formats[64];
+    int n_plane_formats;
+    int plane_fd;
+    int sw_plane_failed;
+    char sw_plane_why[128];
+    int sw_w, sw_h;
+    uint32_t sw_fourcc;
+    struct {
+        int idx; /* index in gsurf[], -1 until allocated */
+        uint32_t handle;
+        uint8_t *map;
+        size_t map_size;
+    } sw_bufs[TAV_MAX_HELD];
     /* HDR frames for an SDR screen tone-mapped on the GPU (VA-API video
      * processing) into surfaces of `vpp_frames` (NV12, BT.709), which go
      * on the plane instead of the decoder's. `vpp_state`: 0 not tried yet,
@@ -855,6 +882,18 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
         return NULL;
     }
     t->vi = t->ai = t->si = -1;
+    t->plane_fd = -1;
+    for (int i = 0; i < TAV_MAX_HELD; i++)
+        t->sw_bufs[i].idx = -1;
+    if (o->plane_card && *o->plane_card)
+        snprintf(t->plane_card, sizeof t->plane_card, "%s", o->plane_card);
+    if (o->plane_formats && o->n_plane_formats > 0) {
+        int n = o->n_plane_formats;
+        if (n > (int)(sizeof t->plane_formats / sizeof t->plane_formats[0]))
+            n = (int)(sizeof t->plane_formats / sizeof t->plane_formats[0]);
+        memcpy(t->plane_formats, o->plane_formats, (size_t)n * sizeof t->plane_formats[0]);
+        t->n_plane_formats = n;
+    }
     t->skip_until = AV_NOPTS_VALUE;
     /* The stream whose decoder couldn't be opened: named in the error. */
     int failed = -1;
@@ -1148,7 +1187,33 @@ static void surface_close(tav_surface *s) {
     }
 }
 
+static int xioctl(int fd, unsigned long req, void *arg) {
+    int r;
+    do {
+        r = ioctl(fd, req, arg);
+    } while (r < 0 && errno == EINTR);
+    return r;
+}
+
+static void sw_pool_clear(tav *t) {
+    for (int i = 0; i < TAV_MAX_HELD; i++) {
+        if (t->sw_bufs[i].map)
+            munmap(t->sw_bufs[i].map, t->sw_bufs[i].map_size);
+        if (t->sw_bufs[i].handle && t->plane_fd >= 0) {
+            struct drm_mode_destroy_dumb d = {.handle = t->sw_bufs[i].handle};
+            xioctl(t->plane_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+        }
+        t->sw_bufs[i].idx = -1;
+        t->sw_bufs[i].handle = 0;
+        t->sw_bufs[i].map = NULL;
+        t->sw_bufs[i].map_size = 0;
+    }
+    t->sw_w = t->sw_h = 0;
+    t->sw_fourcc = 0;
+}
+
 static void gsurf_clear(tav *t) {
+    sw_pool_clear(t);
     for (int i = 0; i < t->ngsurf; i++)
         surface_close(&t->gsurf[i]);
     t->ngsurf = 0;
@@ -1177,6 +1242,10 @@ void tav_close(tav *t) {
         return;
     tav_plane_release(t);
     gsurf_clear(t);
+    if (t->plane_fd >= 0) {
+        close(t->plane_fd);
+        t->plane_fd = -1;
+    }
     hw_release(t);
     if (t->fmt)
         sub_off(t);
@@ -1961,8 +2030,6 @@ static int plane_surface_drm(tav *t, const AVFrame *f, char *why, int whylen) {
 }
 
 #ifdef TAV_VAAPI
-#define DRM_FOURCC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
-
 /* The picture's format from a surface exported a layer per plane: NV12
  * (R8 + GR88) or P010 (R16 + GR1616); 0 for anything else. */
 static uint32_t composed_fourcc(const VADRMPRIMESurfaceDescriptor *d) {
@@ -2474,10 +2541,306 @@ static int gpu_tone_blocker(tav *t, const AVFrame *f, int transfer, char *why, i
 
 void tav_set_shell_tone_map(tav *t, int on) { t->shell_tone_map = on; }
 
+static size_t align_up(size_t v, size_t a) {
+    return (v + a - 1) & ~(a - 1);
+}
+
+static int has_plane_format(const tav *t, uint32_t fourcc) {
+    for (int i = 0; i < t->n_plane_formats; i++)
+        if (t->plane_formats[i] == fourcc)
+            return 1;
+    return 0;
+}
+
+/* Best DRM fourcc for putting software-decoded frame `f` on a display
+ * plane (or into the shell's GPU shader for HDR tone mapping); 0 if not
+ * supported on this display. */
+static uint32_t sw_plane_fourcc(tav *t, const AVFrame *f) {
+    if (!t->plane_card[0] || !t->n_plane_formats || t->sw_plane_failed || !f || !f->width || !f->height)
+        return 0;
+    int transfer = frame_transfer(t, f);
+    int to_shell = transfer && transfer != t->out_transfer;
+    if (to_shell && (!t->shell_tone_map || t->out_transfer))
+        return 0;
+    switch (f->format) {
+    case AV_PIX_FMT_YUV420P:
+    case AV_PIX_FMT_YUVJ420P:
+        if (to_shell || has_plane_format(t, FOURCC_YU12))
+            return FOURCC_YU12;
+        if (has_plane_format(t, FOURCC_NV12))
+            return FOURCC_NV12;
+        return 0;
+    case AV_PIX_FMT_NV12:
+        if (to_shell || has_plane_format(t, FOURCC_NV12))
+            return FOURCC_NV12;
+        return 0;
+    case AV_PIX_FMT_YUV420P10LE:
+        if (to_shell || has_plane_format(t, FOURCC_S010))
+            return FOURCC_S010;
+        if (has_plane_format(t, FOURCC_P010))
+            return FOURCC_P010;
+        return 0;
+    case AV_PIX_FMT_P010LE:
+        if (to_shell || has_plane_format(t, FOURCC_P010))
+            return FOURCC_P010;
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static int sw_plane_fail(tav *t, char *why, int whylen, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(t->sw_plane_why, sizeof t->sw_plane_why, fmt, ap);
+    va_end(ap);
+    t->sw_plane_failed = 1;
+    snprintf(why, whylen, "%s", t->sw_plane_why);
+    return -1;
+}
+
+static int sw_buf_alloc(tav *t, int hold, char *why, int whylen) {
+    if (t->ngsurf >= TAV_MAX_SURFACES)
+        return sw_plane_fail(t, why, whylen, "more than %d plane surfaces", TAV_MAX_SURFACES);
+    if (t->plane_fd < 0) {
+        t->plane_fd = open(t->plane_card, O_RDWR | O_CLOEXEC);
+        if (t->plane_fd < 0)
+            return sw_plane_fail(t, why, whylen, "can't open %s: %s", t->plane_card, strerror(errno));
+    }
+    int is10 = t->sw_fourcc == FOURCC_S010 || t->sw_fourcc == FOURCC_P010;
+    int is3 = t->sw_fourcc == FOURCC_YU12 || t->sw_fourcc == FOURCC_S010;
+    uint32_t bpp = is10 ? 16 : 8;
+    /* Keep luma pitch a multiple of 128 bytes so chroma pitch (y_pitch / 2
+     * for 3-plane formats) stays at least 64-byte aligned for KMS and GL. */
+    uint32_t dumb_w = (uint32_t)align_up((size_t)t->sw_w, is3 && !is10 ? 128 : 64);
+    size_t row_bytes = (size_t)dumb_w * (bpp / 8);
+    uint32_t extra_rows = (uint32_t)((8192 + row_bytes - 1) / row_bytes + 4);
+    struct drm_mode_create_dumb create = {
+        .width = dumb_w,
+        .height = (uint32_t)(t->sw_h + t->sw_h / 2) + extra_rows,
+        .bpp = bpp,
+    };
+    if (xioctl(t->plane_fd, DRM_IOCTL_MODE_CREATE_DUMB, &create) < 0)
+        return sw_plane_fail(t, why, whylen, "dumb buffer %dx%d failed: %s", t->sw_w, t->sw_h, strerror(errno));
+
+    uint32_t y_pitch = create.pitch;
+    uint32_t c_pitch = is3 ? y_pitch / 2 : y_pitch;
+    size_t u_off = align_up((size_t)y_pitch * t->sw_h, 4096);
+    size_t v_off = is3 ? align_up(u_off + (size_t)c_pitch * (t->sw_h / 2), 4096) : 0;
+    size_t need = is3 ? v_off + (size_t)c_pitch * (t->sw_h / 2) : u_off + (size_t)c_pitch * (t->sw_h / 2);
+    if ((is3 && (y_pitch & 1)) || need > create.size || u_off > UINT32_MAX || v_off > UINT32_MAX) {
+        struct drm_mode_destroy_dumb d = {.handle = create.handle};
+        xioctl(t->plane_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+        return sw_plane_fail(t, why, whylen, "dumb buffer layout too small (%llu < %zu)", (unsigned long long)create.size, need);
+    }
+
+    struct drm_prime_handle prime = {
+        .handle = create.handle,
+        .flags = DRM_CLOEXEC | DRM_RDWR,
+        .fd = -1,
+    };
+    if (xioctl(t->plane_fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime) < 0 || prime.fd < 0) {
+        struct drm_mode_destroy_dumb d = {.handle = create.handle};
+        xioctl(t->plane_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+        return sw_plane_fail(t, why, whylen, "can't export dumb buffer: %s", strerror(errno));
+    }
+
+    struct drm_mode_map_dumb map_req = {.handle = create.handle};
+    void *map = MAP_FAILED;
+    if (xioctl(t->plane_fd, DRM_IOCTL_MODE_MAP_DUMB, &map_req) == 0)
+        map = mmap(NULL, (size_t)create.size, PROT_READ | PROT_WRITE, MAP_SHARED, t->plane_fd, (off_t)map_req.offset);
+    if (map == MAP_FAILED) {
+        int err = errno;
+        close(prime.fd);
+        struct drm_mode_destroy_dumb d = {.handle = create.handle};
+        xioctl(t->plane_fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+        return sw_plane_fail(t, why, whylen, "can't map dumb buffer: %s", strerror(err));
+    }
+
+    int idx = t->ngsurf++;
+    tav_surface *s = &t->gsurf[idx];
+    memset(s, 0, sizeof *s);
+    s->width = (uint32_t)t->sw_w;
+    s->height = (uint32_t)t->sw_h;
+    s->fourcc = t->sw_fourcc;
+    s->modifier = 0; /* DRM_FORMAT_MOD_LINEAR */
+    s->planes = is3 ? 3 : 2;
+    s->fd[0] = prime.fd;
+    s->fd[1] = prime.fd;
+    s->fd[2] = is3 ? prime.fd : -1;
+    s->fd[3] = -1;
+    s->offset[0] = 0;
+    s->pitch[0] = y_pitch;
+    s->offset[1] = (uint32_t)u_off;
+    s->pitch[1] = c_pitch;
+    if (is3) {
+        s->offset[2] = (uint32_t)v_off;
+        s->pitch[2] = c_pitch;
+    }
+    t->sw_bufs[hold].idx = idx;
+    t->sw_bufs[hold].handle = create.handle;
+    t->sw_bufs[hold].map = (uint8_t *)map;
+    t->sw_bufs[hold].map_size = (size_t)create.size;
+    return idx;
+}
+
+static void copy_plane(uint8_t *dst, uint32_t dst_pitch, const uint8_t *src, int src_stride,
+                       int row_bytes, int rows, int pad_x, int pad_y, int elem_bytes) {
+    if (src_stride == (int)dst_pitch && src_stride > 0 && !pad_x && !pad_y) {
+        memcpy(dst, src, (size_t)dst_pitch * rows);
+        return;
+    }
+    for (int y = 0; y < rows; y++) {
+        uint8_t *d = dst + (size_t)y * dst_pitch;
+        memcpy(d, src + (ptrdiff_t)y * src_stride, (size_t)row_bytes);
+        if (pad_x && row_bytes >= elem_bytes)
+            memcpy(d + row_bytes, d + row_bytes - elem_bytes, (size_t)elem_bytes);
+    }
+    if (pad_y && rows > 0)
+        memcpy(dst + (size_t)rows * dst_pitch, dst + (size_t)(rows - 1) * dst_pitch,
+               (size_t)row_bytes + (pad_x ? (size_t)elem_bytes : 0));
+}
+
+static void sw_copy_frame(const AVFrame *f, uint8_t *map, const tav_surface *s) {
+    struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE};
+    xioctl(s->fd[0], DMA_BUF_IOCTL_SYNC, &sync);
+    int w = f->width, h = f->height;
+    int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    int pad_x = (int)s->width - w;
+    int pad_y = (int)s->height - h;
+    uint8_t *y_dst = map + s->offset[0];
+    uint8_t *c1_dst = map + s->offset[1];
+    uint8_t *c2_dst = s->planes > 2 ? map + s->offset[2] : NULL;
+    switch (s->fourcc) {
+    case FOURCC_YU12:
+        copy_plane(y_dst, s->pitch[0], f->data[0], f->linesize[0], w, h, pad_x, pad_y, 1);
+        copy_plane(c1_dst, s->pitch[1], f->data[1], f->linesize[1], cw, ch, 0, 0, 1);
+        copy_plane(c2_dst, s->pitch[2], f->data[2], f->linesize[2], cw, ch, 0, 0, 1);
+        break;
+    case FOURCC_S010:
+        copy_plane(y_dst, s->pitch[0], f->data[0], f->linesize[0], w * 2, h, pad_x, pad_y, 2);
+        copy_plane(c1_dst, s->pitch[1], f->data[1], f->linesize[1], cw * 2, ch, 0, 0, 2);
+        copy_plane(c2_dst, s->pitch[2], f->data[2], f->linesize[2], cw * 2, ch, 0, 0, 2);
+        break;
+    case FOURCC_NV12:
+        copy_plane(y_dst, s->pitch[0], f->data[0], f->linesize[0], w, h, pad_x, pad_y, 1);
+        if (f->format == AV_PIX_FMT_NV12) {
+            copy_plane(c1_dst, s->pitch[1], f->data[1], f->linesize[1], cw * 2, ch, 0, 0, 2);
+        } else {
+            for (int y = 0; y < ch; y++) {
+                uint8_t *d = c1_dst + (size_t)y * s->pitch[1];
+                const uint8_t *u = f->data[1] + (ptrdiff_t)y * f->linesize[1];
+                const uint8_t *v = f->data[2] + (ptrdiff_t)y * f->linesize[2];
+                for (int x = 0; x < cw; x++) {
+                    d[x * 2] = u[x];
+                    d[x * 2 + 1] = v[x];
+                }
+            }
+        }
+        break;
+    case FOURCC_P010:
+        if (f->format == AV_PIX_FMT_P010LE) {
+            copy_plane(y_dst, s->pitch[0], f->data[0], f->linesize[0], w * 2, h, pad_x, pad_y, 2);
+            copy_plane(c1_dst, s->pitch[1], f->data[1], f->linesize[1], cw * 4, ch, 0, 0, 4);
+        } else {
+            for (int y = 0; y < h; y++) {
+                uint16_t *d = (uint16_t *)(y_dst + (size_t)y * s->pitch[0]);
+                const uint16_t *src = (const uint16_t *)(f->data[0] + (ptrdiff_t)y * f->linesize[0]);
+                for (int x = 0; x < w; x++)
+                    d[x] = (uint16_t)(src[x] << 6);
+                if (pad_x && w > 0)
+                    d[w] = d[w - 1];
+            }
+            if (pad_y && h > 0)
+                memcpy(y_dst + (size_t)h * s->pitch[0], y_dst + (size_t)(h - 1) * s->pitch[0], (size_t)(w + pad_x) * 2);
+            for (int y = 0; y < ch; y++) {
+                uint16_t *d = (uint16_t *)(c1_dst + (size_t)y * s->pitch[1]);
+                const uint16_t *u = (const uint16_t *)(f->data[1] + (ptrdiff_t)y * f->linesize[1]);
+                const uint16_t *v = (const uint16_t *)(f->data[2] + (ptrdiff_t)y * f->linesize[2]);
+                for (int x = 0; x < cw; x++) {
+                    d[x * 2] = (uint16_t)(u[x] << 6);
+                    d[x * 2 + 1] = (uint16_t)(v[x] << 6);
+                }
+            }
+        }
+        break;
+    }
+    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE;
+    xioctl(s->fd[0], DMA_BUF_IOCTL_SYNC, &sync);
+}
+
+static int sw_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen) {
+    const AVFrame *f = t->vlast;
+    uint32_t fourcc = sw_plane_fourcc(t, f);
+    if (!fourcc) {
+        if (t->sw_plane_failed && t->sw_plane_why[0])
+            snprintf(why, whylen, "%s", t->sw_plane_why);
+        else
+            snprintf(why, whylen, "decoded in software");
+        return 0;
+    }
+    int bw = (f->width + 1) & ~1;
+    int bh = (f->height + 1) & ~1;
+    if (t->gpool || t->sw_w != bw || t->sw_h != bh || t->sw_fourcc != fourcc) {
+        gsurf_clear(t);
+        t->sw_w = bw;
+        t->sw_h = bh;
+        t->sw_fourcc = fourcc;
+    }
+    int idx = t->sw_bufs[hold].idx;
+    if (idx < 0) {
+        idx = sw_buf_alloc(t, hold, why, whylen);
+        if (idx < 0)
+            return 0;
+    }
+    if (t->held[hold])
+        av_frame_unref(t->held[hold]);
+    sw_copy_frame(f, t->sw_bufs[hold].map, &t->gsurf[idx]);
+    memset(pf, 0, sizeof *pf);
+    pf->surface = idx;
+    pf->src_x = (int)f->crop_left;
+    pf->src_y = (int)f->crop_top;
+    pf->src_w = f->width - (int)(f->crop_left + f->crop_right);
+    pf->src_h = f->height - (int)(f->crop_top + f->crop_bottom);
+    fit_picture(t, f, &pf->dst_x, &pf->dst_y, &pf->dst_w, &pf->dst_h);
+    int transfer = frame_transfer(t, f);
+    pf->encoding = frame_encoding(f, transfer);
+    pf->full_range = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
+    if (transfer && transfer != t->out_transfer) {
+        pf->transfer = transfer;
+        pf->tone = tone_profile(t);
+        pf->peak = transfer == TONE_HLG ? 1000 : content_peak(t, f);
+        snprintf(t->tone_desc, sizeof t->tone_desc, "%s · %s peak %.0f nits, by the shell's GPU",
+                 tone_names[tone_profile(t)], transfer == TONE_HLG ? "HLG" : "PQ", pf->peak);
+    } else {
+        t->tone_desc[0] = 0;
+    }
+    return 1;
+}
+
+int tav_plane_needs_drain(tav *t) {
+    const AVFrame *f = t->vlast;
+    if (!f || !f->width || !f->height || hw_frame(t, f))
+        return 0;
+    uint32_t fourcc = sw_plane_fourcc(t, f);
+    if (!fourcc)
+        return 0;
+    int bw = (f->width + 1) & ~1;
+    int bh = (f->height + 1) & ~1;
+    return t->ngsurf > 0 && (t->gpool != NULL || t->sw_w != bw || t->sw_h != bh || t->sw_fourcc != fourcc);
+}
+
 int tav_plane_blocker(tav *t, char *why, int whylen) {
     const AVFrame *f = t->vlast;
     if (!hw_frame(t, f) || !f->hw_frames_ctx) {
-        snprintf(why, whylen, "decoded in software");
+        if (sw_plane_fourcc(t, f)) {
+            why[0] = 0;
+            return 0;
+        }
+        if (t->sw_plane_failed && t->sw_plane_why[0])
+            snprintf(why, whylen, "%s", t->sw_plane_why);
+        else
+            snprintf(why, whylen, "decoded in software");
         return 1;
     }
     int transfer = frame_transfer(t, f);
@@ -2512,6 +2875,8 @@ int tav_video_plane(tav *t, int hold, tav_plane_frame *pf, char *why, int whylen
         return AVERROR(EINVAL);
     if (tav_plane_blocker(t, why, whylen))
         return 0;
+    if (!hw_frame(t, f) || !f->hw_frames_ctx)
+        return sw_video_plane(t, hold, pf, why, whylen);
     int transfer = frame_transfer(t, f);
     /* HDR for an SDR screen: tone-mapped by the GPU into a surface of its
      * own, which goes on the plane instead (NV12, BT.709). */

@@ -148,4 +148,29 @@ mod tests {
         assert!(live.live);
         assert!(!serde_json::to_string(&normal).unwrap().contains("\"live\""));
     }
+
+    #[test]
+    fn display_caps_defaults_plane_fields() {
+        let legacy = r#"{
+            "offered":[],
+            "current":{"width":1920,"height":1080,"refresh":60.0},
+            "vrr":null,
+            "tv_vrr":false,
+            "gpu_vrr":false,
+            "hdr_pq":false,
+            "hdr_hlg":false
+        }"#;
+        let caps: DisplayCaps = serde_json::from_str(legacy).unwrap();
+        assert_eq!(caps.card_node, None);
+        assert!(caps.plane_formats.is_empty());
+
+        let with_planes = DisplayCaps {
+            card_node: Some("/dev/dri/card2".into()),
+            plane_formats: vec![u32::from_le_bytes(*b"YU12"), u32::from_le_bytes(*b"S010")],
+            ..caps
+        };
+        let round: DisplayCaps =
+            serde_json::from_str(&serde_json::to_string(&with_planes).unwrap()).unwrap();
+        assert_eq!(round, with_planes);
+    }
 }

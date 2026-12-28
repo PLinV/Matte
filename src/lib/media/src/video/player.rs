@@ -135,6 +135,14 @@ impl Ring {
             .count()
     }
 
+    /// How many slots are currently held by the shell as shown (1 on
+    /// screen, or 2 briefly between `pick` and `release_shown_except`).
+    pub fn shown_count(&self) -> usize {
+        (0..self.slots())
+            .filter(|&i| self.slot(i).state.load(Ordering::Acquire) == SHOWN)
+            .count()
+    }
+
     pub fn set_clock(&self, c: ClockPoint) {
         let h = self.header();
         h.clock_seq.fetch_add(1, Ordering::AcqRel);

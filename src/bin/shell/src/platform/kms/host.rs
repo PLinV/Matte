@@ -50,6 +50,8 @@ impl Host for KmsHost {
             edid: d.info.edid.clone(),
             driver: d.info.driver.clone(),
             render_node: d.info.render_node.clone(),
+            card_node: d.info.card_node.clone(),
+            plane_formats: d.info.plane_formats.clone(),
             ui_renderer: self.renderer.clone(),
             gpu_compose: !self.gl_refused.get()
                 && matches!(&self.ui, Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none()),

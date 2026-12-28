@@ -317,6 +317,11 @@ impl Shell {
                 .render_node
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
+            card_node: d
+                .card_node
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            plane_formats: d.plane_formats.clone(),
         })
     }
 

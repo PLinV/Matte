@@ -79,3 +79,17 @@ frame the planes refuse is composed by the GPU before the CPU is tried.
 Where the GPU draws the UI, it draws the UI plane's buffer too (the UI
 over the subtitles, in the HDR signal when the TV is in one): the UI no
 longer goes through the CPU.
+
+Software-decoded 4:2:0 YCbCr frames (`YUV420P`/`NV12` as `YU12`/`NV12`,
+10-bit `YUV420P10LE`/`P010LE` as `S010`/`P010`) also go on a display plane
+when the shell reports its KMS card node and matching video-plane fourccs
+in `DisplayCaps`. `tav.c` allocates one linear dumb buffer per ring slot
+through DRM ioctls, exports it as a DMA-BUF, copies the planar YCbCr bytes
+with `DMA_BUF_IOCTL_SYNC`, and keeps ~100 ms buffered ahead (up to
+`HOLD_BANK`). When a stream changes resolution or pixel format mid-playback
+(adaptive bitrate streams), the decoder drains earlier queued frames before
+replacing the surface table (`tav_plane_needs_drain`). In SDR, when the UI
+plane accepts the window's ARGB8888 modifier, the shell renders the UI and
+subtitles straight into the window's GBM surface instead of running the
+final-pass copy (`render_post`), falling back to `render_post` in HDR or
+when modifiers differ.

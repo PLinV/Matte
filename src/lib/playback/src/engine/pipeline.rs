@@ -148,6 +148,7 @@ fn open_part(
             matte_av::SoftwareVideo::Allowed
         },
         probe_bytes: live_wav.then_some(LIVE_WAV_PROBE),
+        plane_device: None,
     };
     if is_remote(&spec.uri) {
         let stream = Stream::open(&spec.uri, spec.headers.clone(), closed.clone())?;
@@ -663,6 +664,10 @@ impl Pipeline {
 
     pub(super) fn plane_blocker(&mut self) -> Option<String> {
         self.v().and_then(|m| m.plane_blocker())
+    }
+
+    pub(super) fn plane_needs_drain(&mut self) -> bool {
+        self.v().is_some_and(|m| m.plane_needs_drain())
     }
 
     pub(super) fn subtitle_sig(&mut self) -> i64 {

@@ -118,9 +118,13 @@ void tav_plane_release(tav *t);
 void tav_plane_release_one(tav *t, int hold);
 /* Why the last video frame can't go on a plane (1, `why` filled), or 0 if
  * it can, as far as can be known without exporting it: decoded in
- * software, or HDR for an SDR screen that the GPU can't tone-map (HLG, a
- * curve other than Natural, a driver without HDR to SDR tone mapping). */
+ * software without a usable display plane format, or HDR for an SDR screen
+ * that neither the GPU nor the shell can tone-map. */
 int tav_plane_blocker(tav *t, char *why, int whylen);
+/* Whether the next tav_video_plane call will replace the software surface
+ * table (new resolution or format): callers wait for queued plane frames
+ * in the ring to drain first so earlier frames keep valid surface entries. */
+int tav_plane_needs_drain(tav *t);
 
 /* Subtitles of the last video frame as a layer of their own (for frames on
  * a plane, which can't be drawn into): 0 if none shows, else a value that
@@ -220,6 +224,11 @@ struct tav_open_opts {
      * FFmpeg's default (5 MB, or 5 s of sound: too long to wait for a source
      * made in real time). */
     int probe_bytes;
+    /* KMS card device ("/dev/dri/card2") and the video plane's DRM fourccs
+     * for exporting software-decoded YUV frames as linear DMA-BUFs. */
+    const char *plane_card;
+    const uint32_t *plane_formats;
+    int n_plane_formats;
 };
 
 /* The video can't be decoded but by the CPU, and the options keep the CPU

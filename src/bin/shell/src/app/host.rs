@@ -107,6 +107,10 @@ pub struct DisplayState {
     pub driver: String,
     /// The render node that draws and decodes (decision 0044).
     pub render_node: Option<std::path::PathBuf>,
+    /// The KMS card device driving the TV (`/dev/dri/card2`), if real KMS.
+    pub card_node: Option<std::path::PathBuf>,
+    /// DRM fourccs the display's video plane accepts.
+    pub plane_formats: Vec<u32>,
     /// The GPU draws the UI and can compose video under it: frames the
     /// display's planes refuse.
     pub gpu_compose: bool,

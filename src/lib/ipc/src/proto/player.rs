@@ -201,6 +201,13 @@ pub struct DisplayCaps {
     /// the one to decode on (decision 0044). None: the player's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_node: Option<String>,
+    /// The KMS card device driving the TV (`/dev/dri/card2`): where the
+    /// player allocates linear DMA-BUFs for software-decoded YUV planes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_node: Option<String>,
+    /// DRM fourccs the display's video plane accepts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plane_formats: Vec<u32>,
 }
 
 /// What the display should do for the video that opened: decided by the

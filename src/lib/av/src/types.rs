@@ -239,6 +239,9 @@ pub struct OpenOptions {
     /// Read at most this many bytes to learn what the streams are, for a
     /// source made in real time. None: FFmpeg's default, up to 5 s of sound.
     pub probe_bytes: Option<u32>,
+    /// Override the KMS card node and video-plane DRM fourccs for
+    /// software-decoded YUV planes (None: use [`plane_device`]).
+    pub plane_device: Option<(String, Vec<u32>)>,
 }
 
 impl Default for OpenOptions {
@@ -252,6 +255,7 @@ impl Default for OpenOptions {
             protocols: None,
             software_video: SoftwareVideo::Allowed,
             probe_bytes: None,
+            plane_device: None,
         }
     }
 }

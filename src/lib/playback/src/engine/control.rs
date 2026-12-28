@@ -361,8 +361,10 @@ fn command_loop(
                 }
             }
             PlayerCommand::DisplayCaps { caps } => {
-                // The shell's GPU decodes from the next title on.
+                // The shell's GPU decodes from the next title on, and its
+                // KMS card allocates linear buffers for software planes.
                 matte_av::set_hw_device(caps.render_node.as_deref());
+                matte_av::set_plane_device(caps.card_node.as_deref(), &caps.plane_formats);
                 *inner.caps.lock().unwrap() = Some(caps)
             }
             PlayerCommand::Play => play(&inner),

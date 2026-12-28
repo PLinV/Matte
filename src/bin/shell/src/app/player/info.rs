@@ -121,12 +121,12 @@ impl Shell {
                 };
                 line(tr_noop!("VIDEO"), tr_noop!("Decoder"), decoder, false);
                 if v.plane {
-                    line(
-                        tr_noop!("VIDEO"),
-                        tr_noop!("Conversion"),
-                        tr!("{} on a display plane, to {} × {} by the display (no copy)", v.frame_format, v.output_width, v.output_height),
-                        false,
-                    );
+                    let note = if v.gpu {
+                        tr!("{} on a display plane, to {} × {} by the display (no copy)", v.frame_format, v.output_width, v.output_height)
+                    } else {
+                        tr!("{} on a display plane, to {} × {} by the display", v.frame_format, v.output_width, v.output_height)
+                    };
+                    line(tr_noop!("VIDEO"), tr_noop!("Conversion"), note, false);
                 } else {
                     let to = if self.hdr_on { "XRGB2101010" } else { "BGRX" };
                     let why = if !self.player.plane_refused.is_empty() {

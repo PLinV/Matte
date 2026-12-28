@@ -80,6 +80,8 @@ pub(super) struct Planes {
     pp: PlaneProps,
     pub(super) video: plane::Handle,
     vp: PlaneProps,
+    /// DRM fourccs accepted by the video plane.
+    pub(super) formats: Vec<u32>,
     pub(super) ui: plane::Handle,
     up: PlaneProps,
     /// The zpos of the video and UI planes, when they must be set to put
@@ -240,6 +242,7 @@ pub(super) fn find(card: &Card, crtc: crtc::Handle) -> Option<Planes> {
         pp: PlaneProps::read(card, primary)?,
         video,
         vp: PlaneProps::read(card, video)?,
+        formats: ours[c.video].1.formats.clone(),
         ui,
         up: PlaneProps::read(card, ui)?,
         zpos,

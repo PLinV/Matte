@@ -211,7 +211,7 @@ impl VideoLayer {
         log::info!(
             "video: showing {} from {} ({:?}, screen {w}x{h}{})",
             if pidfd.is_some() {
-                "GPU frames on a display plane"
+                "frames on a display plane"
             } else {
                 "frames"
             },

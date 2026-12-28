@@ -218,7 +218,7 @@ fn compare(path: &std::path::Path, node: &std::fs::File, profile: ToneMapping) {
             s.size,
             s.fourcc,
             s.modifier,
-            [
+            &[
                 DmabufPlane {
                     fd: fd(0),
                     offset: s.offsets[0],

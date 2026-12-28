@@ -138,3 +138,29 @@ pub fn set_hw_device(node: Option<&str>) {
 pub fn hw_device() -> Option<String> {
     HW_DEVICE.lock().unwrap().clone()
 }
+
+/// The KMS card device and video-plane DRM fourccs for exporting
+/// software-decoded YUV frames as linear DMA-BUFs.
+pub(crate) static PLANE_DEVICE: std::sync::Mutex<(Option<String>, Vec<u32>)> =
+    std::sync::Mutex::new((None, Vec::new()));
+
+/// Allocate linear DMA-BUFs for software-decoded YUV planes on `card`
+/// (`/dev/dri/card2`) using the video plane's accepted DRM fourccs.
+pub fn set_plane_device(card: Option<&str>, formats: &[u32]) {
+    let mut d = PLANE_DEVICE.lock().unwrap();
+    let next = (card.map(str::to_owned), formats.to_vec());
+    if *d != next {
+        if let Some(c) = card {
+            log::info!(
+                "av: software video planes on {c} ({} formats)",
+                formats.len()
+            );
+        }
+        *d = next;
+    }
+}
+
+/// The KMS card and plane formats set with [`set_plane_device`].
+pub fn plane_device() -> (Option<String>, Vec<u32>) {
+    PLANE_DEVICE.lock().unwrap().clone()
+}
