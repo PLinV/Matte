@@ -84,8 +84,13 @@ pub struct GpuWindow {
     /// Before `gl`: dropped while the context still exists.
     compositor: RefCell<Option<Compositor>>,
     underlay: RefCell<Option<Underlay>>,
+    subtitles_underlay: RefCell<Option<Underlay>>,
     /// The frame being drawn has video under it.
     compose_now: Cell<bool>,
+    /// The frame being drawn goes straight on the SDR UI plane (subtitles under UI).
+    subtitles_now: Cell<bool>,
+    /// The window surface's layout can go straight on the SDR UI plane.
+    direct_ui_ok: Cell<bool>,
     gl: Rc<RefCell<Gles>>,
     size: Cell<PhysicalSize>,
     needs_redraw: Cell<bool>,
@@ -197,7 +202,10 @@ impl GpuWindow {
             renderer,
             compositor: RefCell::new(compositor),
             underlay: RefCell::new(None),
+            subtitles_underlay: RefCell::new(None),
             compose_now: Cell::new(false),
+            subtitles_now: Cell::new(false),
+            direct_ui_ok: Cell::new(true),
             gl,
             size: Cell::new(PhysicalSize::new(size.0, size.1)),
             needs_redraw: Cell::new(true),
@@ -245,17 +253,24 @@ impl GpuWindow {
         *self.underlay.borrow_mut() = Some(Box::new(f));
     }
 
+    /// What draws subtitles under the UI, in frames drawn straight into
+    /// the window's ARGB8888 surface for the SDR UI plane.
+    pub fn set_subtitles_underlay(&self, f: impl Fn(&mut Compositor, (u32, u32)) + 'static) {
+        *self.subtitles_underlay.borrow_mut() = Some(Box::new(f));
+    }
+
     fn draw_underlay(&self) {
-        if !self.compose_now.get() {
-            return;
-        }
         let Some(size) = self.gl.borrow().surface_size() else {
             return;
         };
-        if let (Some(c), Some(f)) = (
-            self.compositor.borrow_mut().as_mut(),
-            self.underlay.borrow().as_ref(),
-        ) {
+        let underlay = if self.compose_now.get() {
+            self.underlay.borrow()
+        } else if self.subtitles_now.get() {
+            self.subtitles_underlay.borrow()
+        } else {
+            return;
+        };
+        if let (Some(c), Some(f)) = (self.compositor.borrow_mut().as_mut(), underlay.as_ref()) {
             f(c, size);
         }
     }
@@ -364,6 +379,54 @@ impl GpuWindow {
     /// The final pass can make frames (it hasn't failed).
     pub fn can_post(&self) -> bool {
         self.can_compose() && self.no_scanout().is_none() && self.no_post.borrow().is_none()
+    }
+
+    /// The window's ARGB8888 surface can go straight onto the SDR UI plane
+    /// without the final pass's `glCopyTexSubImage2D` and extra target buffer.
+    pub fn can_direct_ui_plane(&self) -> bool {
+        self.no_scanout().is_none() && self.direct_ui_ok.get()
+    }
+
+    /// Draw the UI (and any plane subtitles underneath) straight into the
+    /// window's ARGB8888 surface for the SDR UI plane. `Ok(None)` if the UI
+    /// plane does not accept the window surface's modifier (caller uses
+    /// [`Self::render_post`] instead).
+    pub fn render_ui_plane(
+        &self,
+        display: &KmsDisplay,
+    ) -> Result<Option<(GpuBuffer, Option<OwnedFd>)>, String> {
+        self.readback.set(false);
+        self.hold.set(false);
+        self.subtitles_now.set(true);
+        let r = self.renderer.render().map_err(|e| e.to_string());
+        self.subtitles_now.set(false);
+        r?;
+        let fence = self.gl.borrow().fence();
+        let b = self.gl.borrow().lock_front()?;
+        let ui_mods = display.ui_plane_modifiers(matte_gl::ARGB8888);
+        if !ui_mods.is_empty()
+            && b.modifier != matte_gl::MOD_INVALID
+            && !ui_mods.contains(&b.modifier)
+        {
+            self.gl.borrow().release(b.key);
+            self.direct_ui_ok.set(false);
+            return Ok(None);
+        }
+        let buffer = gpu_buffer(&b);
+        self.held.borrow_mut().push(b.key);
+        Ok(Some((buffer, fence)))
+    }
+
+    /// A buffer of [`Self::render_ui_plane`] went to the display (`shown`),
+    /// or didn't (released back to the window surface at once).
+    pub fn ui_plane_done(&self, key: u64, shown: bool) {
+        if !shown {
+            let mut held = self.held.borrow_mut();
+            if let Some(i) = held.iter().position(|&h| h == key) {
+                held.swap_remove(i);
+                self.gl.borrow().release(key);
+            }
+        }
     }
 
     pub fn refuse_post(&self, why: String) {

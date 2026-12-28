@@ -26,6 +26,18 @@ impl Ring {
         }
     }
 
+    /// Whether a frame in the ring is already due by `now_ns` (without
+    /// claiming it).
+    pub fn has_due(&self, now_ns: i64) -> bool {
+        let gen = self.generation();
+        (0..self.slots()).any(|i| {
+            let s = self.slot(i);
+            s.state.load(Ordering::Acquire) == READY
+                && s.generation.load(Ordering::Relaxed) == gen
+                && s.pts_ns.load(Ordering::Relaxed) <= now_ns
+        })
+    }
+
     /// The frame to show at media time `now_ns` (the refresh about to
     /// happen). The newest frame that is due wins; older ones that were
     /// never shown are dropped. While paused, the first frame after a seek

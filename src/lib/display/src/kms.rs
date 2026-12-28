@@ -179,9 +179,10 @@ pub struct KmsDisplay {
     /// one away while the screen shows it would turn its plane off).
     retired: Vec<VideoFb>,
     /// Buffers the GPU drew the UI into, made framebuffers once (by their
-    /// key), the one on screen, and those the screen left since the caller
-    /// last took them back ([`Self::take_released`]).
-    gpu_fbs: Vec<(u64, framebuffer::Handle)>,
+    /// key and whether alpha is kept for the UI plane), the one on screen,
+    /// and those the screen left since the caller last took them back
+    /// ([`Self::take_released`]).
+    gpu_fbs: Vec<((u64, bool), framebuffer::Handle)>,
     gpu_front: Option<u64>,
     released: Vec<u64>,
     /// The dumb buffers missed what the GPU drew: the next CPU frame is

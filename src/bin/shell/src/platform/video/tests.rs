@@ -69,7 +69,7 @@ fn pixels_in_the_apps_bounds_leave_the_players_bars() {
     }
     ring.publish_picture(i, (3, 0, 2, 4), 0, 0);
     let mut v = VideoLayer::open(&path, (8, 4), None, &mut None).unwrap();
-    assert!(v.tick(Duration::ZERO));
+    assert!(v.tick(Duration::ZERO, Duration::ZERO));
     let mut dst = vec![9u32; 8 * 4];
     let row = |dst: &[u32], y: usize| dst[y * 8..(y + 1) * 8].to_vec();
     v.compose(&mut dst, 8);
@@ -102,7 +102,7 @@ fn ui_blends_over_the_picture_only_where_it_paints() {
         .for_each(|p| p.copy_from_slice(&[0x40, 0x80, 0xC0, 0])); // B G R X
     ring.publish(i, 0, 0);
     let mut v = VideoLayer::open(&path, (4, 2), None, &mut None).unwrap();
-    assert!(v.tick(Duration::ZERO));
+    assert!(v.tick(Duration::ZERO, Duration::ZERO));
     // Row 1, pixel 0: half-transparent white (premultiplied 128).
     v.overlay[4] = PremultipliedRgbaColor {
         red: 128,
@@ -176,7 +176,7 @@ fn compose_4k_hdr_with_a_panel() {
     ring.frame_mut(i).fill(0x40);
     ring.publish(i, 0, 0);
     let mut v = VideoLayer::open(&path, (w, h), Some(Eotf::Pq), &mut None).unwrap();
-    v.tick(Duration::ZERO);
+    v.tick(Duration::ZERO, Duration::ZERO);
     // A panel over the right third: varied colours, partly transparent.
     for y in 0..h as usize {
         for x in (w as usize * 2 / 3)..w as usize {
@@ -219,7 +219,7 @@ fn hdr_ui_blends_as_converted_once() {
     ring.frame_mut(i).fill(0);
     ring.publish(i, 0, 0);
     let mut v = VideoLayer::open(&path, (2, 1), Some(Eotf::Pq), &mut None).unwrap();
-    assert!(v.tick(Duration::ZERO));
+    assert!(v.tick(Duration::ZERO, Duration::ZERO));
     v.overlay[0] = PremultipliedRgbaColor {
         red: 255,
         green: 255,
@@ -282,8 +282,33 @@ fn a_plane_ring_composes_black_under_the_ui() {
     );
     let mut v = VideoLayer::open(&path, (4, 2), None, &mut None).unwrap();
     assert!(v.planes() && !v.on_plane());
-    assert!(v.tick(Duration::ZERO));
+    assert!(v.tick(Duration::ZERO, Duration::ZERO));
     let mut dst = vec![0xDEAD_BEEFu32; 4 * 2];
     v.compose(&mut dst, 4);
     assert!(dst.iter().all(|&p| p == 0));
+}
+
+#[test]
+fn tick_picks_frames_within_half_refresh_past_vblank_without_inflating_lateness() {
+    let ring = Ring::create(4, 2, 4).unwrap();
+    let path = ring.path().to_path_buf();
+    let base = matte_media::video::mono_ns();
+    ring.set_clock(matte_media::video::ClockPoint {
+        media_ns: 0,
+        mono_ns: base,
+        rate: 1,
+    });
+    // Frame due 20 ms from now: with vblank at 16.67 ms and half = 8.33 ms,
+    // pick_at is 25 ms so the frame is picked for this refresh (nearest
+    // vblank) rather than pushed to the next refresh and dropped, while its
+    // lateness against the vblank itself stays 0.
+    let i = ring.acquire().unwrap();
+    ring.publish(i, 20_000_000, 0);
+    let mut v = VideoLayer::open(&path, (4, 2), None, &mut None).unwrap();
+    let vblank = Duration::from_micros(16_667);
+    let half = Duration::from_micros(8_333);
+    assert!(v.has_due(vblank + half));
+    assert!(v.tick(vblank, half));
+    let t = v.totals;
+    assert_eq!((t.shown, t.dropped, t.late_us_sum), (1, 0, 0));
 }

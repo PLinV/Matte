@@ -63,7 +63,7 @@ impl KmsDisplay {
         let gpu = |key: u64| {
             self.gpu_fbs
                 .iter()
-                .find(|(k, _)| *k == key)
+                .find(|((k, a), _)| *k == key && *a)
                 .map(|(_, fb)| *fb)
         };
         let ui_fb = match (ui, &self.ui_bufs) {

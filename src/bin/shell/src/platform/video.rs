@@ -288,6 +288,14 @@ impl VideoLayer {
         self.ring.clock().rate != 0
     }
 
+    /// A decoded frame is already due for the upcoming refresh (`lead` from
+    /// now): the event loop can start preparing it immediately after vblank
+    /// instead of sleeping away part of the refresh window.
+    pub fn has_due(&self, lead: Duration) -> bool {
+        let clock = self.ring.clock();
+        clock.rate != 0 && self.ring.has_due(clock.at(mono_ns() + lead.as_nanos() as i64))
+    }
+
     /// Frames go on the video plane (a plane ring the display hasn't
     /// refused, not composed by the GPU).
     pub fn planes(&self) -> bool {
@@ -364,12 +372,15 @@ impl VideoLayer {
         }
     }
 
-    /// Take the frame due at the coming refresh (`lead` from now). True if
-    /// it's a new one.
-    pub fn tick(&mut self, lead: Duration) -> bool {
+    /// Take the frame due at the coming refresh (`lead` from now, picking
+    /// frames within `half` past that refresh so each frame lands on the
+    /// closest vblank). True if it's a new one.
+    pub fn tick(&mut self, lead: Duration, half: Duration) -> bool {
         let clock = self.ring.clock();
-        let now = clock.at(mono_ns() + lead.as_nanos() as i64);
-        let new = match self.ring.pick(now, clock.rate == 0) {
+        let base = mono_ns();
+        let pick_at = clock.at(base + (lead + half).as_nanos() as i64);
+        let at_vblank = clock.at(base + lead.as_nanos() as i64);
+        let new = match self.ring.pick(pick_at, clock.rate == 0) {
             Pick::Show { slot, dropped } => {
                 self.shown = Some(slot);
                 // Plane frames the display refused never go up: the older
@@ -384,7 +395,7 @@ impl VideoLayer {
                 // How long after its time this frame goes up (at the refresh).
                 let pts = self.ring.pts_ns(slot);
                 if clock.rate != 0 {
-                    self.totals.late_us_sum += ((now - pts).max(0) / 1000) as u64;
+                    self.totals.late_us_sum += ((at_vblank - pts).max(0) / 1000) as u64;
                 }
                 true
             }

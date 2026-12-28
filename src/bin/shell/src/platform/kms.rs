@@ -274,9 +274,23 @@ impl Kms {
         let timeout = if self.ui.has_active_animations() && !self.blanked.get() {
             Duration::ZERO
         } else if playing_video && self.video.borrow().as_ref().is_some_and(|v| v.running()) {
-            // Frames are due every few milliseconds; presenting waits
-            // for the refresh.
-            Duration::from_millis(3)
+            let (vblank, half) = self.lead();
+            if self
+                .video
+                .borrow()
+                .as_ref()
+                .is_some_and(|v| v.has_due(vblank + half))
+            {
+                Duration::ZERO
+            } else if vblank <= Duration::from_millis(4) {
+                // Step just past the upcoming vblank rather than waking in
+                // the 1 ms deadzone before it or overshooting by 3 ms.
+                vblank + Duration::from_micros(250)
+            } else {
+                // Frames are due every few milliseconds; presenting waits
+                // for the refresh.
+                Duration::from_millis(3)
+            }
         } else {
             // Idle, or video paused (or not started): no frame falls
             // due with time. A frame published meanwhile (a seek while
@@ -439,14 +453,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Ui::Gpu(g) = &ui {
         // Video the GPU composes, drawn under the UI in Slint's frame.
-        let video = video.clone();
+        let video_under = video.clone();
         g.set_underlay(move |c, size| {
-            let Ok(mut v) = video.try_borrow_mut() else {
+            let Ok(mut v) = video_under.try_borrow_mut() else {
                 return;
             };
             if let Some(v) = v.as_mut() {
                 if let Err(e) = v.gl_draw(c, size) {
                     log::warn!("video: the GPU can't draw this frame: {e}");
+                }
+            }
+        });
+        // Subtitles over video on a display plane, drawn straight under the
+        // SDR UI plane without copying through a second buffer.
+        let subs_under = video.clone();
+        g.set_subtitles_underlay(move |c, size| {
+            let Ok(mut v) = subs_under.try_borrow_mut() else {
+                return;
+            };
+            if let Some(v) = v.as_mut() {
+                if let Err(e) = v.gl_draw_subtitles(c, size) {
+                    log::warn!("video: the GPU can't draw the subtitles: {e}");
                 }
             }
         });

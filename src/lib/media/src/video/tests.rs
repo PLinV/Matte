@@ -283,3 +283,31 @@ fn shown_count_tracks_plane_slots_until_flip() {
     r.release_shown();
     assert_eq!(w.shown_count(), 0);
 }
+
+#[test]
+fn has_due_tracks_ready_frames_and_generations() {
+    let w = Ring::create_planes(1920, 1080, 4).unwrap();
+    let r = Ring::open(w.path()).unwrap();
+    assert!(!r.has_due(0));
+    let f = PlaneFrame {
+        surface: 0,
+        src: [0, 0, 1920, 1080],
+        dst: (0, 0, 1920, 1080),
+        encoding: Encoding::Bt709,
+        full_range: false,
+        subtitles: None,
+        hdr: None,
+    };
+    let i = w.acquire().unwrap();
+    w.publish_plane(i, &f, 16_000_000, 0);
+    assert!(!r.has_due(15_000_000));
+    assert!(r.has_due(16_000_000));
+    assert!(matches!(r.pick(16_000_000, false), Pick::Show { .. }));
+    assert!(!r.has_due(16_000_000));
+    // Flushing bumps generation: stale ready frames are no longer due.
+    let i = w.acquire().unwrap();
+    w.publish_plane(i, &f, 50_000_000, 0);
+    assert!(r.has_due(50_000_000));
+    w.flush();
+    assert!(!r.has_due(50_000_000));
+}

@@ -355,7 +355,11 @@ impl KmsDisplay {
     /// The framebuffer of a buffer the GPU drew, made the first time
     /// (`alpha`: kept, for the UI plane; else shown as opaque).
     pub(super) fn gpu_fb(&mut self, b: &GpuBuffer, alpha: bool) -> io::Result<framebuffer::Handle> {
-        if let Some((_, fb)) = self.gpu_fbs.iter().find(|(k, _)| *k == b.key) {
+        if let Some((_, fb)) = self
+            .gpu_fbs
+            .iter()
+            .find(|((k, a), _)| *k == b.key && *a == alpha)
+        {
             return Ok(*fb);
         }
         let modifiers = self
@@ -374,7 +378,7 @@ impl KmsDisplay {
                 ),
             )
         })?;
-        self.gpu_fbs.push((b.key, fb));
+        self.gpu_fbs.push(((b.key, alpha), fb));
         Ok(fb)
     }
 
@@ -383,7 +387,7 @@ impl KmsDisplay {
     pub fn forget_gpu_keys(&mut self, keys: &[u64]) {
         let _ = self.land();
         let on = [self.gpu_front, self.ui_gpu_front];
-        self.gpu_fbs.retain(|(k, fb)| {
+        self.gpu_fbs.retain(|((k, _), fb)| {
             if !keys.contains(k) || on.contains(&Some(*k)) {
                 return true;
             }
@@ -403,7 +407,7 @@ impl KmsDisplay {
     pub fn forget_gpu_buffers(&mut self) {
         let _ = self.land();
         let on = [self.gpu_front, self.ui_gpu_front];
-        self.gpu_fbs.retain(|(k, fb)| {
+        self.gpu_fbs.retain(|((k, _), fb)| {
             if on.contains(&Some(*k)) {
                 return true;
             }
@@ -416,7 +420,11 @@ impl KmsDisplay {
     /// The framebuffer on screen now.
     pub(super) fn front_fb(&self) -> framebuffer::Handle {
         self.gpu_front
-            .and_then(|k| self.gpu_fbs.iter().find(|(g, _)| *g == k))
+            .and_then(|k| {
+                self.gpu_fbs
+                    .iter()
+                    .find(|((g, a), _)| *g == k && !*a)
+            })
             .map_or(self.fbs[self.front()], |(_, fb)| *fb)
     }
 

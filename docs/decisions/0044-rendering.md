@@ -131,8 +131,8 @@ Done:
 - **Video composed by the GPU** (`matte_gl::compose`): frames no plane
   takes, under the UI, in the same frame (Slint's `BeforeRendering`):
   CPU frames uploaded, decoder surfaces imported plane by plane (R8/GR88,
-  R16/GR1616) and converted by a shader; HDR to SDR with the curves of
-  `tonemap.c` (decision 0012). VA-API's own tone mapping still goes first
+  R16/GR1616, and 3-plane R8/R16 for `YU12`/`S010`) and converted by a
+  shader; HDR to SDR with the curves of `tonemap.c` (decision 0012). VA-API's own tone mapping still goes first
   where it can (Intel, Natural, PQ): its frames can go on a plane. Measured
   against the CPU on Meteor Lake: the same frame within 3 levels on flat
   colours (`src/lib/gl/tests/tonemap.rs`). HDR the CPU has to make into
@@ -172,8 +172,16 @@ Done:
   it is copied into a texture and drawn, over what goes under it, into
   GBM buffers the display shows as they are (two, a third if the display
   keeps both). Two uses:
-  - the UI plane above video on a plane (decision 0017): ARGB8888 with its
-    transparency, over the subtitles, with the UI plane's modifiers;
+  - the UI plane above video on a plane (decision 0017) when the TV is in
+    HDR or the UI plane does not accept the window surface's modifier. In
+    SDR with a compatible modifier, `GpuWindow::render_ui_plane` draws the
+    UI over subtitles directly into the window's ARGB8888 GBM surface
+    (avoiding a 45–64 ms `glCopyTexSubImage2D` + linear target stall on
+    Raspberry Pi 5's `v3d`), `Kms::lead` selects the frame closest to the
+    upcoming refresh (`vblank + period / 2`, preventing audio/HDMI crystal
+    phase drift from skipping refreshes on 60 fps streams), and
+    `Kms::timeout` wakes immediately when the next frame is already due
+    (`Ring::has_due`);
   - the whole screen while the TV is in HDR (decision 0013): 10-bit, drawn
     as ARGB2101010 (GLES can draw into `RGB10_A2`, not into `RGB10`) and
     shown as XRGB2101010; video in the signal as it is (decoder surfaces,

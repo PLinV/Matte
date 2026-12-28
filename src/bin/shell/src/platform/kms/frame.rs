@@ -116,14 +116,18 @@ impl Kms {
         })
     }
 
-    /// How far ahead the frame due is: when the next refresh starts (from
-    /// the last page flip); without flips, half a refresh from now.
-    fn lead(&self) -> Duration {
+    /// When the next refresh starts (from the last page flip) and half a
+    /// refresh period: a frame is picked for the refresh closest to its
+    /// timestamp (`vblank + half`), so a frame due just past vblank isn't
+    /// pushed to the refresh after and dropped.
+    pub(super) fn lead(&self) -> (Duration, Duration) {
         let mut d = self.display.borrow_mut();
         let half = Duration::from_secs_f64(0.5 / d.info.mode.refresh.max(1.0));
-        d.next_vblank()
+        let vblank = d
+            .next_vblank()
             .map(|t| t.saturating_duration_since(Instant::now()))
-            .unwrap_or(half)
+            .unwrap_or(half);
+        (vblank, half)
     }
 
     /// The frame of the video layer due at the coming refresh, with the UI
@@ -131,7 +135,8 @@ impl Kms {
     /// the scanout buffer.
     /// `gl`: the GPU can compose instead, when the plane refuses a frame.
     fn show_video(&self, v: &mut VideoLayer, ui: bool, gl: bool) {
-        let new = v.tick(self.lead());
+        let (vblank, half) = self.lead();
+        let new = v.tick(vblank, half);
         if v.planes() && (new || (ui && v.on_plane())) {
             // The frame on the video plane as it is, the UI above.
             let mut disp = self.display.borrow_mut();
@@ -192,7 +197,8 @@ impl Kms {
                 v.use_gl();
             }
             if gl && v.on_gpu() {
-                let new = v.tick(self.lead());
+                let (vblank, half) = self.lead();
+                let new = v.tick(vblank, half);
                 let fresh = std::mem::take(&mut v.fresh);
                 if !(new || wanted || fresh || resized) {
                     return false;
@@ -240,11 +246,31 @@ impl Kms {
                 }
                 return true;
             }
-            if post && v.planes() && self.display.borrow().info.video_planes {
-                if let Some(drew) = self.gpu_planes_frame(g, v, wanted || resized, signal) {
+            if (post || (signal == 0 && g.can_direct_ui_plane()))
+                && v.planes()
+                && self.display.borrow().info.video_planes
+            {
+                drop(video);
+                if let Some(drew) = self.gpu_planes_frame(g, wanted || resized, signal) {
                     *scanned_out = true;
                     return drew;
                 }
+                video = self.video.borrow_mut();
+                let Some(v) = video.as_mut() else {
+                    return false;
+                };
+                let all = std::mem::take(&mut v.fresh) || resized || *scanned_out;
+                let drew = wanted || all;
+                if drew {
+                    let w = width as usize;
+                    match g.read_back(all, |y, row| v.set_overlay_row(y * w, row)) {
+                        Ok(rows) => v.ui_rendered(&row_rects(&rows, width)),
+                        Err(e) => log::error!("gpu: drawing the UI failed: {e}"),
+                    }
+                    *scanned_out = false;
+                }
+                self.show_video(v, drew, gl);
+                return drew;
             }
             let all = std::mem::take(&mut v.fresh) || resized || *scanned_out;
             let drew = wanted || all;
@@ -314,43 +340,69 @@ impl Kms {
         }
     }
 
-    /// Video on its plane, the UI plane's buffer drawn by the GPU's final
-    /// pass (the UI over the subtitles, in the HDR signal if the TV is in
-    /// one): drawn again when the UI or the subtitles changed, the plane
+    /// Video on its plane, the UI plane's buffer drawn by the GPU (directly
+    /// into the window's ARGB8888 surface in SDR, or through the final pass
+    /// in HDR): drawn again when the UI or the subtitles changed, the plane
     /// commit made when that or the frame did. Whether the UI was drawn;
-    /// None if the final pass failed (the CPU takes over).
-    fn gpu_planes_frame(
-        &self,
-        g: &GpuWindow,
-        v: &mut VideoLayer,
-        wanted: bool,
-        signal: u8,
-    ) -> Option<bool> {
-        let new = v.tick(self.lead());
-        let fresh = std::mem::take(&mut v.fresh);
-        let redraw = wanted || fresh || !v.on_plane() || v.plane_subtitles_changed();
+    /// None if neither GPU path worked (the CPU takes over).
+    fn gpu_planes_frame(&self, g: &GpuWindow, wanted: bool, signal: u8) -> Option<bool> {
+        let (new, redraw) = {
+            let mut video = self.video.borrow_mut();
+            let v = video.as_mut()?;
+            let (vblank, half) = self.lead();
+            let new = v.tick(vblank, half);
+            let fresh = std::mem::take(&mut v.fresh);
+            let redraw = wanted || fresh || !v.on_plane() || v.plane_subtitles_changed();
+            (new, redraw)
+        };
         if !(new || redraw) {
             return Some(false);
         }
         let t = Instant::now();
+        let mut direct = false;
         let ui = if redraw {
-            let mut subtitles = |c: &mut matte_gl::compose::Compositor, size| {
-                if let Err(e) = v.gl_draw_subtitles(c, size) {
-                    log::warn!("video: the GPU can't draw the subtitles: {e}");
+            let direct_res = if signal == 0 && g.can_direct_ui_plane() {
+                match g.render_ui_plane(&self.display.borrow()) {
+                    Ok(Some(res)) => {
+                        direct = true;
+                        Some(res)
+                    }
+                    Ok(None) => None,
+                    Err(e) => {
+                        log::warn!("gpu: direct UI plane failed ({e}); using final pass");
+                        None
+                    }
                 }
+            } else {
+                None
             };
-            let r = g.render_post(
-                &self.display.borrow(),
-                Post::UiPlane { signal },
-                Under::With(&mut subtitles),
-            );
-            match r {
-                Ok((b, fence)) => Some((b, fence)),
-                Err(e) => {
-                    g.refuse_post(e);
-                    v.fresh = true;
-                    return None;
+            if let Some(res) = direct_res {
+                Some(res)
+            } else if g.can_post() {
+                let mut video = self.video.borrow_mut();
+                let v = video.as_mut()?;
+                let mut subtitles = |c: &mut matte_gl::compose::Compositor, size| {
+                    if let Err(e) = v.gl_draw_subtitles(c, size) {
+                        log::warn!("video: the GPU can't draw the subtitles: {e}");
+                    }
+                };
+                match g.render_post(
+                    &self.display.borrow(),
+                    Post::UiPlane { signal },
+                    Under::With(&mut subtitles),
+                ) {
+                    Ok((b, fence)) => Some((b, fence)),
+                    Err(e) => {
+                        g.refuse_post(e);
+                        v.fresh = true;
+                        return None;
+                    }
                 }
+            } else {
+                if let Some(v) = self.video.borrow_mut().as_mut() {
+                    v.fresh = true;
+                }
+                return None;
             }
         } else {
             None
@@ -359,11 +411,17 @@ impl Kms {
             Some((b, f)) => (Some(b), f),
             None => (None, None),
         };
+        let mut video = self.video.borrow_mut();
+        let v = video.as_mut()?;
         let mut disp = self.display.borrow_mut();
         let (outcome, up) =
             v.present_planes_gpu(&mut disp, ui, fence.as_ref().map(std::os::fd::AsFd::as_fd));
         if let Some(b) = ui {
-            g.post_done(b.key, up);
+            if direct {
+                g.ui_plane_done(b.key, up);
+            } else {
+                g.post_done(b.key, up);
+            }
         }
         g.give_back(&mut disp);
         match outcome {
