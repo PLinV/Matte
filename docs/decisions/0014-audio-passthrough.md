@@ -18,12 +18,18 @@ PCM:
 | Dolby Digital Plus | 4 × content rate (192 kHz) | 2 |
 | TrueHD (MAT), DTS-HD (`dtshd_rate` 768 kHz) | 192 kHz (176.4 for 44.1 kHz content) | 8, high bit rate |
 
-The device is opened as `hw:` (bit exact, no plug conversion), S16_LE,
+On HD-Audio the device is opened as `hw:` (bit exact, no plug conversion), S16_LE,
 with its channel status ("IEC958 Playback Default", the index N of its
 "HDMI N" PCM) set to non-audio, consumer, at the burst rate (768 kHz for
 high bit rate) while it is open, and put back on close. That is what
 alsa-lib's `hdmi:` PCM does, done directly so the device's own `hw:` name
 from audiod is enough.
+
+A Raspberry Pi's HDMI (vc4) takes IEC958 subframes only, and its channel
+status control belongs to the PCM, not the mixer. There the card's `hdmi:`
+PCM is opened, with the same non-audio status and burst rate: alsa-lib packs
+the 16-bit words, still without resampling or a volume. With eight channels
+and non-audio set, vc4 sends high bit rate packets.
 
 **Timing.** A burst is stamped with the time of the first packet in it:
 TrueHD's muxer holds 24 packets (20 ms) per burst. The muxer gets its own

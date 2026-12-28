@@ -1,7 +1,7 @@
 use super::{
     audio_ahead_us, hw_device, output_bits, output_rate, passthrough_mode, scale, summary,
-    take_back, timeshift, volume_now, AudioFormat, Merger, OutSize, SentVolume, Session, Sink,
-    AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US,
+    take_back, timeshift, vc4_bitstream, volume_now, AudioFormat, Merger, OutSize, SentVolume,
+    Session, Sink, AUDIO_AHEAD_US, LIVE_AUDIO_AHEAD_US,
 };
 use matte_ipc::PlayerEvent;
 use matte_ipc::{CustomInput, DynamicRange, PlaybackStats, PlayerInput, VideoStats};
@@ -1246,6 +1246,20 @@ fn a_stream_nobody_writes_doesnt_hold_the_next() {
     let _next_app = writer.join().unwrap();
     p.submit(PlayerCommand::Stop);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn vc4_marks_hbr_and_stereo_bursts_as_non_audio() {
+    assert_eq!(
+        vc4_bitstream(1, 0, "vc4hdmi0\n", 192000, 8).as_deref(),
+        Some("hdmi:CARD=1,DEV=0,AES0=6,AES1=130,AES2=0,AES3=9")
+    );
+    assert!(vc4_bitstream(0, 0, "vc4hdmi1", 48000, 2)
+        .unwrap()
+        .ends_with("AES3=2"));
+    assert!(vc4_bitstream(0, 0, "PCH", 192000, 8).is_none());
+    assert!(vc4_bitstream(0, 1, "vc4hdmi0", 192000, 8).is_none());
+    assert!(vc4_bitstream(0, 0, "vc4hdmi0", 48000, 8).is_none());
 }
 
 /// The header an app writes: 44.1 kHz stereo S16LE, no length.

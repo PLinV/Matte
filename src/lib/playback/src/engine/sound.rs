@@ -447,12 +447,48 @@ pub(super) fn iec958_index(card: u32, device: u32) -> u32 {
         .unwrap_or(0)
 }
 
-/// Open the sink for this format: passthrough bit for bit on hw: with the
+/// The PCM that passes a bitstream through a Raspberry Pi's HDMI (vc4), if
+/// this card is one. It takes IEC958 subframes, not raw S16 bursts: alsa-lib's
+/// `hdmi:` packs each word and sets the channel status, with no conversion or
+/// resampling.
+pub(super) fn vc4_bitstream(
+    card: u32,
+    device: u32,
+    id: &str,
+    rate: u32,
+    channels: u32,
+) -> Option<String> {
+    if device != 0 || !matches!(id.trim(), "vc4hdmi0" | "vc4hdmi1") {
+        return None;
+    }
+    // IEC 60958 consumer sampling frequency. Eight-channel HBR uses
+    // the 768 kHz marker. AES0 marks non-audio, AES1 original PCM coder.
+    let fs = match (channels, rate) {
+        (8, 192000 | 176400) => 9,
+        (2, 32000) => 3,
+        (2, 44100) => 0,
+        (2, 48000) => 2,
+        (2, 88200) => 8,
+        (2, 96000) => 10,
+        (2, 176400) => 12,
+        (2, 192000) => 14,
+        _ => return None,
+    };
+    Some(format!(
+        "hdmi:CARD={card},DEV=0,AES0=6,AES1=130,AES2=0,AES3={fs}"
+    ))
+}
+
+/// Open the sink for this format: passthrough bit for bit with the
 /// output marked non-audio, PCM through plughw: (it converts if it must).
 pub(super) fn open_pcm(s: &Sink, f: &AudioFormat) -> Result<(Pcm, String), String> {
     if f.passthrough.is_some() {
         let (card, device) =
             hw_device(&s.pcm).ok_or_else(|| format!("{} can't take a bitstream", s.pcm))?;
+        let id = std::fs::read_to_string(format!("/proc/asound/card{card}/id")).unwrap_or_default();
+        if let Some(dev) = vc4_bitstream(card, device, &id, f.rate, f.channels) {
+            return Ok((Pcm::open(&dev, f.rate, f.channels, 16)?, dev));
+        }
         let ctl = iec958_index(card, device);
         let p = Pcm::open_iec(card, device, ctl, f.rate, f.channels)?;
         return Ok((p, format!("{} (IEC958 #{ctl}, non-audio)", s.pcm)));
