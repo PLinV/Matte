@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { AppEntry } from "types.slint";
-import { Icon, AppTile, Hint } from "@matte/components.slint";
+import { Icon, AppTile, Hint, FocusScroll } from "@matte/components.slint";
 
 // The Apps tab: every app, in a grid under the top bar (topbar.slint).
 export component AllAppsScreen {
@@ -10,8 +10,14 @@ export component AllAppsScreen {
     property <length> tile-w: (1920px - 2 * Theme.margin-x - 5 * 32px) / 6;
     property <length> tile-h: self.tile-w * 9 / 16;
     property <length> row-h: self.tile-h + 16px + 32px + 40px;
-    // Scroll so the focused row stays on screen.
-    property <length> grid-y: max(0px, (floor(root.focus-index / 6) - 2) * root.row-h);
+    // Three rows show; scroll so the focused one is among them.
+    scroll := FocusScroll {
+        focus-start: floor(root.focus-index / 6) * root.row-h;
+        focus-end: self.focus-start + root.row-h;
+        content: ceil(root.apps.length / 6) * root.row-h;
+        view: 3 * root.row-h;
+    }
+    property <length> grid-y: scroll.offset;
     animate grid-y { duration: Theme.row-scroll; easing: Theme.ease; }
     width: 1920px;
     height: 1080px;

@@ -813,3 +813,75 @@ export component Entrance {
         @children
     }
 }
+
+// How far a list is scrolled to keep its focus in view: it stays where it
+// is while the focus moves inside it, and moves just enough when the focus
+// comes closer than `margin` to an edge, either way.
+export component FocusScroll {
+    // The focus, from the start of the content.
+    in property <length> focus-start;
+    in property <length> focus-end;
+    // The content and the part of it that shows.
+    in property <length> content;
+    in property <length> view;
+    in property <length> margin;
+    out property <length> offset;
+    property <length> furthest: max(0px, root.content - root.view);
+    width: 0px;
+    height: 0px;
+    function settle() {
+        // At the start there is no more to show: go all the way.
+        root.offset = root.focus-start <= 0px ? 0px
+            : clamp(root.offset, root.focus-end + root.margin - root.view, max(0px, root.focus-start - root.margin));
+        root.offset = clamp(root.offset, 0px, root.furthest);
+    }
+    init => { root.settle(); }
+    changed focus-start => { root.settle(); }
+    changed focus-end => { root.settle(); }
+    changed furthest => { root.settle(); }
+    changed view => { root.settle(); }
+}
+
+// A column of rows that scrolls with the focus (FocusScroll), for rows
+// whose heights only the layout knows: the focused one says where it is
+// with `reveal`.
+export component FocusList inherits Rectangle {
+    // The focus is in the list; when it leaves, the list goes back to its top.
+    in property <bool> active: true;
+    // Room above the first row.
+    in property <length> top: 16px;
+    // Kept between the focused row and the edges.
+    in property <length> margin: 48px;
+    out property <length> content: rows.preferred-height;
+    property <length> focus-start;
+    property <length> focus-end;
+    public function reveal(start: length, end: length) {
+        // The first row shows what is above it too.
+        root.focus-start = start <= 0px ? 0px : root.top + start;
+        root.focus-end = root.top + end;
+    }
+    changed active => {
+        if (!root.active) {
+            root.focus-start = 0px;
+            root.focus-end = 0px;
+        }
+    }
+    clip: true;
+    scroll := FocusScroll {
+        focus-start: root.focus-start;
+        focus-end: root.focus-end;
+        content: root.top + root.content + root.margin;
+        view: root.height;
+        margin: root.margin;
+    }
+    rows := VerticalLayout {
+        y: root.top - scroll.offset;
+        height: self.preferred-height;
+        alignment: start;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+        @children
+    }
+}

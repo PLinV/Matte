@@ -102,7 +102,6 @@ pub(super) struct ChoicePage {
     pub(super) current: usize,
 }
 
-/// Choice screen geometry, matching ui/choice.slint.
 /// A page's options for the window. `descriptions`: the Choice screen
 /// shows what each option does; the quick settings list only why one
 /// can't be chosen.
@@ -121,15 +120,6 @@ pub(super) fn choice_rows(page: &ChoicePage, descriptions: bool) -> Vec<ChoiceRo
             selected: i == page.current,
         })
         .collect()
-}
-
-pub(super) const CHOICE_VIEWPORT: f32 = 1080.0 - 184.0;
-pub(super) fn choice_row_height(o: &ChoiceOption) -> f32 {
-    if o.description.is_empty() && o.unavailable.is_none() {
-        72.0
-    } else {
-        96.0
-    }
 }
 
 pub(super) const SCREEN_SAVER_STEPS: [u32; 5] = [0, 5, 10, 30, 60];

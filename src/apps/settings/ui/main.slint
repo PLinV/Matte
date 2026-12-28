@@ -55,7 +55,6 @@ export component SettingsWindow inherits Window {
     in property <string> choice-intro;
     in property <[ChoiceRow]> choice-options;
     in property <int> choice-focus;
-    in property <length> choice-scroll;
 
     init => {
         Theme.reduce-motion = root.reduce-motion;
@@ -115,7 +114,6 @@ export component SettingsWindow inherits Window {
             intro: root.choice-intro;
             options: root.choice-options;
             focus-index: root.choice-focus;
-            scroll: root.choice-scroll;
         }
     }
 }

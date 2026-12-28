@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { QuickTileData, ChoiceRow, NotificationRow } from "types.slint";
-import { AppIcon, FocusRing, Icon, IconButton, OptionRow, QuickTile } from "@matte/components.slint";
+import { AppIcon, FocusRing, Icon, IconButton, OptionRow, QuickTile, FocusScroll } from "@matte/components.slint";
 
 // Side panel over the current screen. Opens with Menu or from Home's top bar.
 // The Audio output and Sleep timer tiles open their list in the panel itself;
@@ -285,7 +285,15 @@ export component QuickSettingsPanel {
                     clip: true;
                     // Keep the focused notification in view.
                     property <length> pitch: 88px;
-                    property <length> scroll: max(0px, root.notif-focus * self.pitch - self.height);
+                    keep := FocusScroll {
+                        focus-start: (root.notif-focus - 1) * list.pitch;
+                        focus-end: root.notif-focus * list.pitch;
+                        content: root.notifications.length * list.pitch;
+                        view: list.height;
+                        // The edge of the next one shows, either way.
+                        margin: 28px;
+                    }
+                    property <length> scroll: keep.offset;
                     animate scroll { duration: Theme.row-scroll; easing: Theme.ease; }
                     if root.notifications.length == 0: Text {
                         y: 0;

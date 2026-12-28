@@ -4,7 +4,7 @@
 
 import { Theme } from "@matte/theme.slint";
 import { SettingRow } from "@matte/types.slint";
-import { Icon, ListRow, SectionHeader, Entrance } from "@matte/components.slint";
+import { Icon, ListRow, SectionHeader, Entrance, FocusList } from "@matte/components.slint";
 
 // The welcome: the light swells from the middle, the words rise into
 // place, stay, then the whole grows towards the viewer and fades to the
@@ -89,7 +89,6 @@ export component SetupScreen {
     // new one comes in; the same one in another language doesn't.
     in property <string> page;
     // Bottom of the focused row in the list, reported by the row itself.
-    property <length> focus-bottom;
     width: 1920px;
     height: 1080px;
 
@@ -166,56 +165,43 @@ export component SetupScreen {
         }
 
         // The choices
-        list := Rectangle {
+        list := FocusList {
             x: 880px;
             y: 0;
             width: root.width - self.x - Theme.margin-x;
             height: root.height;
-            clip: true;
-            property <length> content: lay.preferred-height;
             // Short lists sit in the middle, like the question; long ones start
-            // near the top and scroll to keep the focused row 120px above the
-            // edge.
-            property <length> top: max(Theme.margin-y + 40px, (self.height - self.content) / 2);
-            property <length> scroll: max(0px, root.focus-bottom + self.top + 120px - self.height);
-            lay := VerticalLayout {
-                y: list.top - list.scroll;
-                height: self.preferred-height;
-                alignment: start;
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-bottom: 64px;
+            // near the top.
+            top: max(Theme.margin-y + 40px, (self.height - self.content - 64px) / 2);
+            margin: 120px;
+            for r[i] in root.rows: item := VerticalLayout {
+                property <bool> f: root.active && root.row-index == i;
+                init => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
+                changed f => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
+                changed y => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
+                changed height => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
                 spacing: 8px;
-                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
-                for r[i] in root.rows: item := VerticalLayout {
-                    property <bool> f: root.active && root.row-index == i;
-                    init => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                    changed f => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                    changed y => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                    changed height => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                    spacing: 8px;
-                    if r.header != "": HorizontalLayout {
-                        padding-left: 28px;
-                        SectionHeader {
-                            height: 52px;
-                            vertical-alignment: bottom;
-                            text: r.header;
-                        }
+                if r.header != "": HorizontalLayout {
+                    padding-left: 28px;
+                    SectionHeader {
+                        height: 52px;
+                        vertical-alignment: bottom;
+                        text: r.header;
                     }
-                    ListRow {
-                        label: r.label;
-                        value: r.value;
-                        description: r.description;
-                        icon: r.icon;
-                        has-picture: r.has-picture;
-                        picture: r.picture;
-                        kind: r.kind;
-                        on: r.on;
-                        tone: r.tone;
-                        busy: r.busy;
-                        disabled: r.disabled;
-                        focused: item.f;
-                    }
+                }
+                ListRow {
+                    label: r.label;
+                    value: r.value;
+                    description: r.description;
+                    icon: r.icon;
+                    has-picture: r.has-picture;
+                    picture: r.picture;
+                    kind: r.kind;
+                    on: r.on;
+                    tone: r.tone;
+                    busy: r.busy;
+                    disabled: r.disabled;
+                    focused: item.f;
                 }
             }
         }

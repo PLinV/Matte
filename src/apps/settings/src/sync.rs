@@ -61,28 +61,16 @@ impl Settings {
         }
     }
 
-    /// The Choice screen's title, options and scroll.
+    /// The Choice screen's title, options and focus.
     fn sync_choice(&mut self, ui: &SettingsWindow) {
         let Some(kind) = self.choice.clone() else {
             return;
         };
         let page = self.choice_page(kind);
-        // Keep the focused option in view (fixed row heights, 8px apart).
         let focus = self
             .nav
             .choice_focus
             .min(page.options.len().saturating_sub(1));
-        let mut top = 0.0;
-        let mut tops = Vec::new();
-        for o in &page.options {
-            tops.push(top);
-            top += choice_row_height(o) + 8.0;
-        }
-        let content = top + 48.0;
-        let bottom = tops.get(focus).copied().unwrap_or(0.0)
-            + page.options.get(focus).map_or(0.0, choice_row_height);
-        let scroll =
-            (bottom + 120.0 - CHOICE_VIEWPORT).clamp(0.0, (content - CHOICE_VIEWPORT).max(0.0));
         let parent = match (self.page(), self.setup) {
             (Some(p), _) => self.page_title(&p),
             (None, Some(step)) => step.label().to_string(),
@@ -90,7 +78,6 @@ impl Settings {
         };
         ui.set_choice_parent(parent.into());
         ui.set_choice_focus(focus as i32);
-        ui.set_choice_scroll(scroll);
         update_model(&self.m_choice, choice_rows(&page, true));
         ui.set_choice_title(page.title.into());
         ui.set_choice_intro(page.intro.into());

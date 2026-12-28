@@ -1,6 +1,6 @@
 import { Theme, Icons } from "@matte/theme.slint";
 import { NavEntry, SettingRow } from "@matte/types.slint";
-import { Icon, NavItem, ListRow, SectionHeader, Entrance } from "@matte/components.slint";
+import { Icon, NavItem, ListRow, SectionHeader, Entrance, FocusList } from "@matte/components.slint";
 
 // Text subtitles in the viewer's look (decision 0050), over a stand-in for
 // a picture. Drawn here, not by libass: close, not exact. The player draws
@@ -212,9 +212,6 @@ export component SettingsScreen {
     in property <int> preview-background;
     in property <int> code-row: -1;
     in property <image> code;
-    // Bottom of the focused row in the list, reported by the row itself
-    // (rows wrap their descriptions, so only the layout knows heights).
-    property <length> focus-bottom;
     width: 1920px;
     height: 1080px;
 
@@ -317,61 +314,49 @@ export component SettingsScreen {
                 font-family: Theme.ui-font;
                 font-size: 26px;
             }
-            list := Rectangle {
+            list := FocusList {
                 y: 80px;
                 height: parent.height - 80px;
-                clip: true;
-                // Scroll just enough to keep the focused row 48px above the edge.
-                property <length> scroll: root.in-detail ? max(0px, root.focus-bottom + 48px + 16px - self.height) : 0px;
-                VerticalLayout {
-                    y: 16px - list.scroll;
-                    height: self.preferred-height;
-                    alignment: start;
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    padding-bottom: 64px;
+                active: root.in-detail;
+                if root.show-storage: StorageSummary {
+                    disk: root.storage-summary;
+                }
+                for r[i] in root.rows: item := VerticalLayout {
+                    property <bool> f: root.active && root.in-detail && root.row-index == i;
+                    init => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
+                    changed f => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
+                    changed y => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
+                    changed height => { if (self.f) { list.reveal(i == 0 ? 0px : self.y, self.y + self.height); } }
                     spacing: 8px;
-                    animate y { duration: Theme.row-scroll; easing: Theme.ease; }
-                    if root.show-storage: StorageSummary {
-                        disk: root.storage-summary;
+                    if r.header != "": HorizontalLayout {
+                        padding-left: 28px;
+                        SectionHeader {
+                            height: 52px;
+                            vertical-alignment: bottom;
+                            text: r.header;
+                        }
                     }
-                    for r[i] in root.rows: item := VerticalLayout {
-                        property <bool> f: root.active && root.in-detail && root.row-index == i;
-                        init => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                        changed f => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                        changed y => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                        changed height => { if (self.f) { root.focus-bottom = self.y + self.height; } }
-                        spacing: 8px;
-                        if r.header != "": HorizontalLayout {
-                            padding-left: 28px;
-                            SectionHeader {
-                                height: 52px;
-                                vertical-alignment: bottom;
-                                text: r.header;
-                            }
-                        }
-                        if i == root.preview-row: SubtitlePreview {
-                            scale: root.preview-scale;
-                            colour: root.preview-colour;
-                            background: root.preview-background;
-                        }
-                        if i == root.code-row: Code {
-                            code: root.code;
-                        }
-                        ListRow {
-                            label: r.label;
-                            value: r.value;
-                            description: r.description;
-                            icon: r.icon;
-                            has-picture: r.has-picture;
-                            picture: r.picture;
-                            kind: r.kind;
-                            on: r.on;
-                            tone: r.tone;
-                            busy: r.busy;
-                            disabled: r.disabled;
-                            focused: item.f;
-                        }
+                    if i == root.preview-row: SubtitlePreview {
+                        scale: root.preview-scale;
+                        colour: root.preview-colour;
+                        background: root.preview-background;
+                    }
+                    if i == root.code-row: Code {
+                        code: root.code;
+                    }
+                    ListRow {
+                        label: r.label;
+                        value: r.value;
+                        description: r.description;
+                        icon: r.icon;
+                        has-picture: r.has-picture;
+                        picture: r.picture;
+                        kind: r.kind;
+                        on: r.on;
+                        tone: r.tone;
+                        busy: r.busy;
+                        disabled: r.disabled;
+                        focused: item.f;
                     }
                 }
             }

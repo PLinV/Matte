@@ -5,7 +5,7 @@
 // with what each holds or why it failed, and adds or removes one.
 
 import { Theme, Icons } from "@matte/theme.slint";
-import { AppTile, Icon, IconButton, Hint, ActivityIndicator, ProgressBar, SectionHeader } from "@matte/components.slint";
+import { AppTile, Icon, IconButton, Hint, ActivityIndicator, ProgressBar, SectionHeader, FocusScroll } from "@matte/components.slint";
 
 export struct CardData {
     name: string,
@@ -222,8 +222,14 @@ export component StoreScreen {
     property <length> tile-h: self.tile-w * 9 / 16;
     property <length> card-h: self.tile-h + 140px;
     property <length> grid-top: Theme.margin-y + 190px;
-    // Scroll so the focused row stays on screen.
-    property <length> grid-y: max(0px, (floor(root.focused / root.cols) - 1) * root.card-h);
+    // Two rows show; scroll so the focused one is among them.
+    scroll := FocusScroll {
+        focus-start: floor(root.focused / root.cols) * root.card-h;
+        focus-end: self.focus-start + root.card-h;
+        content: ceil(root.cards.length / root.cols) * root.card-h;
+        view: 2 * root.card-h;
+    }
+    property <length> grid-y: scroll.offset;
     animate grid-y { duration: Theme.row-scroll; easing: Theme.ease; }
 
     if root.screen == 0: Rectangle {

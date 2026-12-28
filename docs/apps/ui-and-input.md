@@ -81,6 +81,13 @@ scroll when it is refreshed.
 a page's content arrive when it changes: from 24px to the right, fading
 in, over `Theme.screen-in`; it only fades with Reduce motion.
 
+`FocusList { active: <focus is in it>; … }` is a column of rows that
+scrolls with the focus: it stays still while the focus moves inside it,
+and scrolls only when the focused row comes near its top or bottom. Each
+row calls `list.reveal(self.y, self.y + self.height)` when it takes the
+focus or moves. `FocusScroll` is the same rule alone, for a grid or a list
+that places its rows itself: it gives the `offset` to scroll by.
+
 Shadows and gradients come from `Theme` too, never written out by hand:
 an element that floats casts `Theme.shadow-N` (`-y`, `-blur`, and the
 colour; 1 a focused key or button, 2 a focused card or a toast, 3 a panel
