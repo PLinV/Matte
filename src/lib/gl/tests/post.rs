@@ -84,6 +84,28 @@ fn the_final_pass_keeps_the_ui_and_converts_it_into_the_hdr_signal() {
     c.target_done(b2.key, false);
     assert!(c.released(b.key));
 
+    // A design-size UI fills the native target, including its far corner.
+    let large = (2 * W, 2 * H);
+    c.begin_target(large, matte_gl::ARGB8888, Vec::new, [0.0; 4])
+        .unwrap();
+    c.draw_ui(large, 0).unwrap();
+    let mut corner = [0u8; 4];
+    unsafe {
+        read_from_target(&gl);
+        gl.read_pixels(
+            large.0 as i32 - 4,
+            large.1 as i32 - 4,
+            1,
+            1,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut corner)),
+        );
+    }
+    let scaled = c.end_target().unwrap();
+    c.target_done(scaled.key, false);
+    assert_eq!(corner, [128, 128, 128, 128]);
+
     // The screen in HDR (PQ, 10-bit): the UI converted over black.
     if let Err(e) = c.begin_target((W, H), matte_gl::ARGB2101010, Vec::new, [0.0, 0.0, 0.0, 1.0]) {
         return eprintln!("skipped: {e}");

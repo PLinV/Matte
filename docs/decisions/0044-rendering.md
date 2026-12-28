@@ -181,7 +181,12 @@ Done:
     upcoming refresh (`vblank + period / 2`, preventing audio/HDMI crystal
     phase drift from skipping refreshes on 60 fps streams), and
     `Kms::timeout` wakes immediately when the next frame is already due
-    (`Ring::has_due`);
+    (`Ring::has_due`). On vc4 with 3840×2160 HDR video on a plane, the UI
+    window uses its design resolution (1920×1080). The final pass expands
+    it over native-resolution subtitles. Video stays on its own plane.
+    While playing HDR on vc4 the shell keeps the previous overlay until
+    the new buffer’s fence signals, so a slow colour conversion does not
+    hold the video flip. Paused playback can wait for the UI as usual;
   - the whole screen while the TV is in HDR (decision 0013): 10-bit, drawn
     as ARGB2101010 (GLES can draw into `RGB10_A2`, not into `RGB10`) and
     shown as XRGB2101010; video in the signal as it is (decoder surfaces,

@@ -255,6 +255,11 @@ impl Kms {
                     *scanned_out = true;
                     return drew;
                 }
+                // A failed post pass needs a full-size surface for CPU readback.
+                if g.window().size() != PhysicalSize::new(width, self.size.get().1) {
+                    g.window().request_redraw();
+                    return false;
+                }
                 video = self.video.borrow_mut();
                 let Some(v) = video.as_mut() else {
                     return false;
@@ -346,21 +351,32 @@ impl Kms {
     /// commit made when that or the frame did. Whether the UI was drawn;
     /// None if neither GPU path worked (the CPU takes over).
     fn gpu_planes_frame(&self, g: &GpuWindow, wanted: bool, signal: u8) -> Option<bool> {
-        let (new, redraw) = {
+        let (new, redraw, running) = {
             let mut video = self.video.borrow_mut();
             let v = video.as_mut()?;
             let (vblank, half) = self.lead();
             let new = v.tick(vblank, half);
             let fresh = std::mem::take(&mut v.fresh);
             let redraw = wanted || fresh || !v.on_plane() || v.plane_subtitles_changed();
-            (new, redraw)
+            if fresh || !v.on_plane() {
+                g.cancel_ui();
+            }
+            (new, redraw, v.running() && v.on_plane() && !fresh)
         };
-        if !(new || redraw) {
+        let defer = running && signal != 0 && self.display.borrow().info.driver == "vc4";
+        let pending = g.take_ui(defer);
+        if redraw && !matches!(pending, Ok(None)) {
+            g.window().request_redraw();
+        }
+        let draw = redraw && matches!(pending, Ok(None));
+        if !(new || draw || matches!(pending, Ok(Some(_)))) {
             return Some(false);
         }
         let t = Instant::now();
         let mut direct = false;
-        let ui = if redraw {
+        let ui = if let Ok(Some((b, fence))) = pending {
+            Some((b, Some(fence)))
+        } else if draw {
             let direct_res = if signal == 0 && g.can_direct_ui_plane() {
                 match g.render_ui_plane(&self.display.borrow()) {
                     Ok(Some(res)) => {
@@ -391,6 +407,10 @@ impl Kms {
                     Post::UiPlane { signal },
                     Under::With(&mut subtitles),
                 ) {
+                    Ok((b, Some(fence))) if defer => {
+                        g.defer_ui(b, fence);
+                        None
+                    }
                     Ok((b, fence)) => Some((b, fence)),
                     Err(e) => {
                         g.refuse_post(e);
@@ -407,6 +427,9 @@ impl Kms {
         } else {
             None
         };
+        if !new && ui.is_none() {
+            return Some(false);
+        }
         let (ui, fence) = match ui {
             Some((b, f)) => (Some(b), f),
             None => (None, None),
@@ -429,12 +452,13 @@ impl Kms {
             PlaneOutcome::Refused(why) => {
                 // The GPU draws it (next frame); the player goes on.
                 log::info!("video: the display refused the video plane ({why})");
+                g.cancel_ui();
                 v.close(&mut disp);
                 v.use_gl();
                 g.window().request_redraw();
             }
         }
-        Some(redraw)
+        Some(up)
     }
 
     /// The GPU's window, when it draws the UI.

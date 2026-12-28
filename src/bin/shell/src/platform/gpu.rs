@@ -91,6 +91,9 @@ pub struct GpuWindow {
     subtitles_now: Cell<bool>,
     /// The window surface's layout can go straight on the SDR UI plane.
     direct_ui_ok: Cell<bool>,
+    // HDR overlay still being converted. Its target stays busy until
+    // we present it or leave the video plane.
+    pending_ui: RefCell<Option<(GpuBuffer, OwnedFd)>>,
     gl: Rc<RefCell<Gles>>,
     size: Cell<PhysicalSize>,
     needs_redraw: Cell<bool>,
@@ -206,6 +209,7 @@ impl GpuWindow {
             compose_now: Cell::new(false),
             subtitles_now: Cell::new(false),
             direct_ui_ok: Cell::new(true),
+            pending_ui: RefCell::new(None),
             gl,
             size: Cell::new(PhysicalSize::new(size.0, size.1)),
             needs_redraw: Cell::new(true),
@@ -313,6 +317,7 @@ impl GpuWindow {
     /// A new screen size: a new surface (the display's framebuffers of the
     /// old one go).
     pub fn resize(&self, display: &mut KmsDisplay, size: (u32, u32)) -> Result<(), String> {
+        self.cancel_ui();
         self.give_back(display);
         display.forget_gpu_buffers();
         // The final pass's buffers are made again at the new size.
@@ -429,6 +434,27 @@ impl GpuWindow {
         }
     }
 
+    pub fn cancel_ui(&self) {
+        if let Some((b, _)) = self.pending_ui.take() {
+            self.post_done(b.key, false);
+        }
+    }
+
+    pub fn defer_ui(&self, b: GpuBuffer, fence: OwnedFd) {
+        self.pending_ui.replace(Some((b, fence)));
+    }
+
+    /// Keep the previous UI on screen while the GPU finishes this one.
+    /// When paused we can wait for the fence in the commit as usual.
+    pub fn take_ui(&self, running: bool) -> Result<Option<(GpuBuffer, OwnedFd)>, ()> {
+        if let Some((_, fence)) = self.pending_ui.borrow().as_ref() {
+            if ui_must_wait(running, fence.as_fd()) {
+                return Err(());
+            }
+        }
+        Ok(self.pending_ui.take())
+    }
+
     pub fn refuse_post(&self, why: String) {
         log::warn!("gpu: no final pass ({why}): the CPU makes those frames");
         *self.no_post.borrow_mut() = Some(why);
@@ -437,6 +463,7 @@ impl GpuWindow {
     /// Let go of the final pass's buffers the display doesn't show (back
     /// to SDR, video gone: until it is needed again).
     pub fn trim_post(&self, display: &mut KmsDisplay) {
+        self.cancel_ui();
         self.give_back(display);
         if let Some(keys) = self.with_compositor(|c| c.trim_targets()) {
             display.forget_gpu_keys(&keys);
@@ -459,10 +486,10 @@ impl GpuWindow {
         r?;
         let gl = self.gl.borrow();
         gl.make_current()?;
-        let size = gl.surface_size().ok_or("no surface")?;
+        let size = display.size();
         let mut c = self.compositor.borrow_mut();
         let c = c.as_mut().ok_or("no compositor")?;
-        c.grab_ui(size)?;
+        c.grab_ui(gl.surface_size().ok_or("no surface")?)?;
         let (fourcc, signal, clear) = match post {
             Post::Screen { signal } => (matte_gl::ARGB2101010, signal, [0.0, 0.0, 0.0, 1.0]),
             Post::UiPlane { signal } => (matte_gl::ARGB8888, signal, [0.0; 4]),
@@ -598,4 +625,25 @@ pub fn row_rects(rows: &[(usize, usize)], width: u32) -> Vec<(i32, i32, u32, u32
     rows.iter()
         .map(|&(a, b)| (0, a as i32, width, (b - a) as u32))
         .collect()
+}
+
+/// A poll error goes through the normal KMS fence handling.
+fn ui_must_wait(running: bool, fence: std::os::fd::BorrowedFd<'_>) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: fence.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    running && unsafe { libc::poll(&mut fd, 1, 0) } == 0
+}
+
+#[test]
+fn only_defer_an_unfinished_overlay_while_video_runs() {
+    use std::io::Write;
+    let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    assert!(ui_must_wait(true, reader.as_fd()));
+    assert!(!ui_must_wait(false, reader.as_fd()));
+    writer.write_all(&[1]).unwrap();
+    assert!(!ui_must_wait(true, reader.as_fd()));
 }
