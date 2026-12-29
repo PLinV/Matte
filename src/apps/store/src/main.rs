@@ -157,7 +157,16 @@ const PICTURES_FRESH: std::time::Duration = std::time::Duration::from_secs(24 * 
 enum Lookup {
     Looking,
     Found(Found),
+    /// Published for other boxes only (another architecture).
+    OtherBox,
     Failed(String),
+}
+
+impl Lookup {
+    /// An answer: it holds while it is asked for again.
+    fn known(&self) -> bool {
+        matches!(self, Lookup::Found(_) | Lookup::OtherBox)
+    }
 }
 
 /// How long a latest release looked up is taken as it is without asking

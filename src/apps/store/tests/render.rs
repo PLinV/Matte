@@ -108,6 +108,26 @@ fn shows_an_app_that_cant_be_installed() {
     assert_ne!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "no Install");
 }
 
+/// Published for other architectures only: its page says so instead of
+/// offering Install, and an Install pressed before that was known ends.
+#[test]
+fn an_app_for_other_boxes_isnt_offered() {
+    let id = "dev.dimmarr.jellyfin";
+    let (p, log) = render("other-box", &format!("other-box:{id} ok ok"));
+    assert!(!log.contains("store: Install"), "{log}");
+    assert_ne!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "no Install");
+    let (p, log) = render("other-box-waiting", &format!("ok ok other-box:{id}"));
+    assert!(
+        log.contains(&format!(
+            "store: Install {id} once its latest release is known"
+        )),
+        "{log}"
+    );
+    let asked = format!("store: Install {id}");
+    assert!(!log.lines().any(|l| l.ends_with(&asked)), "{log}");
+    assert_ne!(pixel(&p, BUTTON_1.0, BUTTON_1.1), WHITE, "gone");
+}
+
 #[test]
 fn opens_updates_or_removes_an_installed_app() {
     // Installed: Open first, focused, so OK opens it.

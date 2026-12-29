@@ -28,7 +28,8 @@ impl Store {
     /// shell or the network): `index:<file>` (the first repository's file),
     /// `installed:<id>@<version>`, `release:<id>@<version>` (its latest
     /// release, from the first repository), `oci-release:<id>@<version>`
-    /// (the same, a signed OCI artifact), `busy:<id>@<percent>`,
+    /// (the same, a signed OCI artifact), `other-box:<id>` (published for
+    /// other boxes only), `busy:<id>@<percent>`,
     /// `typed:<text>` (a repository typed in), `search:<text>` (typed in
     /// the search bar, `+` for a space).
     pub(super) fn script_step(&mut self, step: &str) -> bool {
@@ -70,6 +71,14 @@ impl Store {
                 };
                 let key = (loc, id);
                 self.releases.insert(key.clone(), Lookup::Found(found));
+                self.release_known(&key);
+            }
+            "other-box" => {
+                let Some(loc) = self.repos.first().map(|r| r.location.clone()) else {
+                    return false;
+                };
+                let key = (loc, arg.to_string());
+                self.releases.insert(key.clone(), Lookup::OtherBox);
                 self.release_known(&key);
             }
             "busy" => {

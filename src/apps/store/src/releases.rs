@@ -5,7 +5,7 @@ use crate::repo::{Source, StoreApp};
 use crate::{
     later, repo, spawn, write_json, Found, Item, KeptRelease, Lookup, Store, RELEASES_FRESH,
 };
-use matte_api::apps;
+use matte_api::{apps, CallError};
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -16,15 +16,23 @@ fn now() -> u64 {
 /// The latest release of `oci`, from the system: what its `latest` tag
 /// points to, signature checked with its repository's keys, payload not
 /// downloaded. It must be app `id`'s, for this box.
-fn oci_latest(oci: &str, id: &str) -> Result<Found, String> {
+fn oci_latest(oci: &str, id: &str) -> Lookup {
     let reference = format!("{oci}:{}", repo::OCI_TAG);
-    let r: apps::InspectReply =
-        apps::call(apps::INSPECT, &apps::Reference { reference }).map_err(|e| apps::reason(&e))?;
-    let m = matte_app_manifest::parse(r.manifest.as_bytes()).map_err(|e| e.to_string())?;
+    let r: apps::InspectReply = match apps::call(apps::INSPECT, &apps::Reference { reference }) {
+        Ok(r) => r,
+        Err(CallError::Remote(f)) if f.error == apps::ERROR_NOT_FOR_THIS_BOX => {
+            return Lookup::OtherBox
+        }
+        Err(e) => return Lookup::Failed(apps::reason(&e)),
+    };
+    let m = match matte_app_manifest::parse(r.manifest.as_bytes()) {
+        Ok(m) => m,
+        Err(e) => return Lookup::Failed(e.to_string()),
+    };
     if m.id != id {
-        return Err(tr!("it is {}, not {}", m.id, id));
+        return Lookup::Failed(tr!("it is {}, not {}", m.id, id));
     }
-    Ok(Found {
+    Lookup::Found(Found {
         version: m.version.clone(),
         size: r.payload_size.max(0) as u64,
         reference: format!("{oci}@{}", r.digest),
@@ -70,6 +78,7 @@ impl Store {
             Some(Lookup::Found(r)) => {
                 self.ask_system(job.what, job.id, job.location, job.name, Some(r));
             }
+            Some(Lookup::OtherBox) => self.done(&key.1, Err(tr!("it isn't made for this box"))),
             Some(Lookup::Failed(e)) => self.done(&key.1, Err(e)),
             _ => {}
         }
@@ -103,11 +112,11 @@ impl Store {
         }
     }
 
-    /// Whether `id`'s latest release from `location` was found less than
-    /// `RELEASES_FRESH` ago.
+    /// Whether `id`'s latest release from `location` was found, or found to
+    /// be for other boxes, less than `RELEASES_FRESH` ago.
     pub(super) fn fresh(&self, location: &str, id: &str) -> bool {
         let key = (location.to_string(), id.to_string());
-        self.found(location, id).is_some()
+        self.releases.get(&key).is_some_and(Lookup::known)
             && self
                 .checked
                 .get(&key)
@@ -123,8 +132,8 @@ impl Store {
         if !self.looking.insert(key.clone()) {
             return;
         }
-        // A release found before stays shown while it is checked again.
-        if !matches!(self.releases.get(&key), Some(Lookup::Found(_))) {
+        // What was found before stays shown while it is checked again.
+        if !self.releases.get(&key).is_some_and(Lookup::known) {
             self.releases.insert(key.clone(), Lookup::Looking);
         }
         log::info!("store: looking up {} from {}", a.id, a.source.place());
@@ -135,24 +144,25 @@ impl Store {
         spawn("lookup", move || {
             let r = match &a.source {
                 Source::Oci(oci) => oci_latest(oci, &a.id),
-                Source::Unavailable(why) => Err(why.clone()),
+                Source::Unavailable(why) => Lookup::Failed(why.clone()),
             };
             match &r {
-                Ok(r) => log::info!("store: {}: latest release {}", a.id, r.version),
-                Err(e) => log::warn!("store: {}: {e}", a.id),
+                Lookup::Found(r) => log::info!("store: {}: latest release {}", a.id, r.version),
+                Lookup::Failed(e) => log::warn!("store: {}: {e}", a.id),
+                _ => log::info!("store: {}: not for this box", a.id),
             }
             later(move |s| {
                 s.looking.remove(&key);
                 match r {
-                    Ok(found) => {
-                        s.checked.insert(key.clone(), now());
-                        s.releases.insert(key.clone(), Lookup::Found(found));
-                        s.save_releases();
+                    // Offline, say: what was found before still holds.
+                    Lookup::Failed(_) if s.releases.get(&key).is_some_and(Lookup::known) => {}
+                    Lookup::Failed(_) => {
+                        s.releases.insert(key.clone(), r);
                     }
-                    // Offline, say: the release found before still holds.
-                    Err(_) if matches!(s.releases.get(&key), Some(Lookup::Found(_))) => {}
-                    Err(e) => {
-                        s.releases.insert(key.clone(), Lookup::Failed(e));
+                    r => {
+                        s.checked.insert(key.clone(), now());
+                        s.releases.insert(key.clone(), r);
+                        s.save_releases();
                     }
                 }
                 s.release_known(&key);

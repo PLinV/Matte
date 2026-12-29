@@ -3992,6 +3992,10 @@ msgstr "{} a été supprimé"
 msgid "it is {}, not {}"
 msgstr "c'est {}, pas {}"
 
+#: src/apps/store/src/releases.rs
+msgid "it isn't made for this box"
+msgstr "elle n'est pas faite pour cette box"
+
 #: src/apps/store/src/repo.rs
 msgid "A repository is read over https only"
 msgstr "Un dépôt se lit en https uniquement"
@@ -4142,6 +4146,10 @@ msgid "Needs Matte {}"
 msgstr "Nécessite Matte {}"
 
 #: src/apps/store/src/sync.rs
+msgid "Not for this box"
+msgstr "Pas pour cette box"
+
+#: src/apps/store/src/sync.rs
 msgid "Its repository doesn't list it any more"
 msgstr "Son dépôt ne la liste plus"
 
@@ -4250,6 +4258,10 @@ msgid "Version {} is installed  ·  couldn't look for updates{}"
 msgstr "La version {} est installée  ·  impossible de chercher des mises à jour{}"
 
 #: src/apps/store/src/sync.rs
+msgid "Version {} is installed, but the latest isn't made for this box"
+msgstr "La version {} est installée, mais la dernière n'est pas faite pour cette box"
+
+#: src/apps/store/src/sync.rs
 msgid "Version {} is installed  ·  looking for updates…"
 msgstr "La version {} est installée  ·  recherche de mises à jour…"
 
@@ -4272,6 +4284,14 @@ msgstr "Recherche de sa dernière version…"
 #: src/apps/store/src/sync.rs
 msgid "Can't install it{}"
 msgstr "Impossible de l'installer{}"
+
+#: src/apps/store/src/sync.rs
+msgid "Not made for this box: it needs another kind of processor"
+msgstr "Pas faite pour cette box : il lui faut un autre type de processeur"
+
+#: src/apps/store/src/sync.rs
+msgid "Works on this box"
+msgstr "Fonctionne sur cette box"
 
 #: src/apps/store/src/sync.rs
 msgid "Installing…"

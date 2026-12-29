@@ -2,7 +2,7 @@
 //! app's buttons.
 
 use crate::repo::{Source, StoreApp};
-use crate::{repo, search, too_old, Do, Item, Repository, Screen, Store};
+use crate::{repo, search, too_old, Do, Item, Lookup, Repository, Screen, Store};
 use matte_app::{AppInfo, AppSource};
 
 impl Store {
@@ -116,6 +116,7 @@ impl Store {
                     }
                     // Its page says why instead.
                     None if matches!(a.source, Source::Unavailable(_)) => vec![],
+                    None if matches!(self.release(loc, id), Some(Lookup::OtherBox)) => vec![],
                     // Its release not known yet: Install looks it up first.
                     None => vec![Do::Install],
                 }

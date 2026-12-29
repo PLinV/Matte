@@ -93,7 +93,10 @@ repository is [`matte-repo.toml`](../../matte-repo.toml) in this repository.
 
 The store asks appd to inspect `<oci>:latest`: the
 signature is checked with this file's keys, and the manifest's id must be
-the entry's, before anything is downloaded. Install and update then name
+the entry's, before anything is downloaded. An app's page says "Works on
+this box" once that is known; one published for other architectures only is
+marked "Not for this box", and its page says why instead of offering
+Install. Install and update then name
 the digest it found, so what was checked is what is installed. The store
 hands the file to appd at each refresh; appd keeps the keys, so an app
 still launches offline, and after its repository is removed from the

@@ -86,6 +86,9 @@ impl Store {
             // Not installed: nothing to say, unless it can't be.
             None => match &a.min_os {
                 Some(m) if too_old(m) => (tr!("Needs Matte {}", m), 2),
+                _ if matches!(self.release(loc, &a.id), Some(Lookup::OtherBox)) => {
+                    (tr!("Not for this box"), 0)
+                }
                 _ => (String::new(), 0),
             },
         }
@@ -465,6 +468,13 @@ impl Store {
                 tr!("Version {} is installed  ·  couldn't look for updates{}", i.version, why(e)),
                 2,
             ),
+            (Some(i), Some(Lookup::OtherBox)) => (
+                tr!(
+                    "Version {} is installed, but the latest isn't made for this box",
+                    i.version
+                ),
+                2,
+            ),
             (Some(i), Some(Lookup::Looking)) => (
                 tr!("Version {} is installed  ·  looking for updates…", i.version),
                 0,
@@ -493,7 +503,11 @@ impl Store {
                 (tr!("Looking for its latest release…"), 0)
             }
             (None, Some(Lookup::Failed(e))) => (tr!("Can't install it{}", why(e)), 2),
-            (None, Some(Lookup::Found(_))) => (String::new(), 0),
+            (None, Some(Lookup::OtherBox)) => (
+                tr!("Not made for this box: it needs another kind of processor"),
+                2,
+            ),
+            (None, Some(Lookup::Found(_))) => (tr!("Works on this box"), 1),
         }
     }
 

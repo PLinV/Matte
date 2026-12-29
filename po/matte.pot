@@ -3991,6 +3991,10 @@ msgstr ""
 msgid "it is {}, not {}"
 msgstr ""
 
+#: src/apps/store/src/releases.rs
+msgid "it isn't made for this box"
+msgstr ""
+
 #: src/apps/store/src/repo.rs
 msgid "A repository is read over https only"
 msgstr ""
@@ -4141,6 +4145,10 @@ msgid "Needs Matte {}"
 msgstr ""
 
 #: src/apps/store/src/sync.rs
+msgid "Not for this box"
+msgstr ""
+
+#: src/apps/store/src/sync.rs
 msgid "Its repository doesn't list it any more"
 msgstr ""
 
@@ -4249,6 +4257,10 @@ msgid "Version {} is installed  ·  couldn't look for updates{}"
 msgstr ""
 
 #: src/apps/store/src/sync.rs
+msgid "Version {} is installed, but the latest isn't made for this box"
+msgstr ""
+
+#: src/apps/store/src/sync.rs
 msgid "Version {} is installed  ·  looking for updates…"
 msgstr ""
 
@@ -4270,6 +4282,14 @@ msgstr ""
 
 #: src/apps/store/src/sync.rs
 msgid "Can't install it{}"
+msgstr ""
+
+#: src/apps/store/src/sync.rs
+msgid "Not made for this box: it needs another kind of processor"
+msgstr ""
+
+#: src/apps/store/src/sync.rs
+msgid "Works on this box"
 msgstr ""
 
 #: src/apps/store/src/sync.rs
