@@ -172,6 +172,19 @@ impl KmsDisplay {
     /// skipped: the flip before it still hasn't happened.
     fn flip_to(&mut self, fb: framebuffer::Handle) -> io::Result<bool> {
         self.settle_flip();
+        if self.scaled {
+            // A plain flip would keep the scaled buffer's rectangles.
+            let size = self.size();
+            if let Some(req) = self
+                .primary
+                .as_ref()
+                .map(|p| p.fit(self.crtc, fb, size, size, None))
+            {
+                self.atomic_flip(req)?;
+                self.scaled = false;
+                return Ok(true);
+            }
+        }
         match self
             .card
             .page_flip(self.crtc, fb, PageFlipFlags::EVENT, None)
@@ -190,6 +203,13 @@ impl KmsDisplay {
             }
         }
         Ok(true)
+    }
+
+    /// Whether the display may take a buffer smaller than the screen on the
+    /// primary plane and scale it ([`Self::present_gpu`]): false once it
+    /// refused in this mode.
+    pub fn may_scale(&self) -> bool {
+        self.primary.is_some() && self.no_scaling != Some(self.info.mode)
     }
 
     /// The GPU's buffer left the screen (our own buffers, or video, took
@@ -262,6 +282,10 @@ impl KmsDisplay {
     /// [`Self::take_released`]. In damage mode (virtio-gpu) this is a flip
     /// too: the GPU's buffer lives on the host, there is nothing to copy.
     ///
+    /// A buffer of another size is scaled to the screen by the primary
+    /// plane; an error, nothing shown, if the display can't
+    /// ([`Self::may_scale`] is then false).
+    ///
     /// `fence`: signals when the GPU is done drawing it (explicit sync,
     /// decision 0044). The display waits for it itself where the driver
     /// takes fences on the primary plane (an atomic commit); else the CPU
@@ -270,13 +294,25 @@ impl KmsDisplay {
     pub fn present_gpu(&mut self, b: &GpuBuffer, fence: Option<BorrowedFd<'_>>) -> io::Result<()> {
         self.land()?;
         let fb = self.gpu_fb(b, false)?;
+        let (from, size) = ((b.width, b.height), self.size());
+        if from != size {
+            self.flip_scaled(fb, from, fence)?;
+            self.gpu_shown(b.key);
+            return Ok(());
+        }
         let atomic = match (fence, &self.primary) {
+            (Some(f), Some(p)) if !self.in_planes && self.scaled => {
+                Some(p.fit(self.crtc, fb, size, size, Some(f)))
+            }
             (Some(f), Some(p)) if !self.in_planes => Some(p.flip(fb, f)),
             _ => None,
         };
         let flipped = match atomic {
             Some(req) => match self.atomic_flip(req) {
-                Ok(()) => Ok(true),
+                Ok(()) => {
+                    self.scaled = false;
+                    Ok(true)
+                }
                 Err(e) => {
                     // A driver that refuses it: the CPU waits, then the
                     // plain flip, from now on.
@@ -299,12 +335,49 @@ impl KmsDisplay {
             self.released.push(b.key);
             return Ok(());
         }
-        if let Some(old) = self.gpu_front.replace(b.key) {
+        self.gpu_shown(b.key);
+        Ok(())
+    }
+
+    /// The GPU's buffer `key` is on screen: the one before goes back.
+    fn gpu_shown(&mut self, key: u64) {
+        if let Some(old) = self.gpu_front.replace(key) {
             self.released.push(old);
         }
         self.dumb_stale = true;
         self.prev_damage.clear();
-        Ok(())
+    }
+
+    /// Show `fb`, `from` its size, scaled to the screen by the primary
+    /// plane.
+    fn flip_scaled(
+        &mut self,
+        fb: framebuffer::Handle,
+        from: (u32, u32),
+        fence: Option<BorrowedFd<'_>>,
+    ) -> io::Result<()> {
+        let refused = || io::Error::new(io::ErrorKind::Unsupported, "the display can't scale the UI");
+        if self.in_planes || !self.may_scale() {
+            return Err(refused());
+        }
+        let req = self
+            .primary
+            .as_ref()
+            .map(|p| p.fit(self.crtc, fb, from, self.size(), fence))
+            .ok_or_else(refused)?;
+        match self.atomic_commit(req) {
+            Ok(()) => {
+                // Taken: whatever the wait says, the rectangles are set.
+                self.scaled = true;
+                self.wait_flip()
+            }
+            // Only late: this frame goes another way, the next may scale.
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) => Err(e),
+            Err(e) => {
+                self.no_scaling = Some(self.info.mode);
+                Err(e)
+            }
+        }
     }
 
     /// [`Self::present_gpu`] without waiting until `b` is on screen, only
@@ -318,7 +391,8 @@ impl KmsDisplay {
         b: &GpuBuffer,
         fence: Option<BorrowedFd<'_>>,
     ) -> io::Result<()> {
-        let (Some(f), false, true) = (fence, self.in_planes, self.primary.is_some()) else {
+        let plain = !self.in_planes && !self.scaled && (b.width, b.height) == self.size();
+        let (Some(f), true, true) = (fence, plain, self.primary.is_some()) else {
             return self.present_gpu(b, fence);
         };
         self.land()?;

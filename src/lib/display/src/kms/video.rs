@@ -113,6 +113,8 @@ impl KmsDisplay {
             .ok_or_else(|| io::Error::other("no video planes"))?;
         self.atomic_flip(req)?;
         self.in_planes = true;
+        // Leaving the planes sets the primary's rectangles.
+        self.scaled = false;
         self.gpu_off_screen();
         match ui {
             UiPlane::Off => {

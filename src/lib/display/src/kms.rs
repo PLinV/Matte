@@ -178,6 +178,12 @@ pub struct KmsDisplay {
     /// The primary plane through atomic commits, for GPU buffers shown
     /// with their fence (`present_gpu`), if the driver can.
     primary: Option<planes::Primary>,
+    /// The primary plane shows a buffer of another size, scaled: the next
+    /// one of the screen's size must set the plane's rectangles again.
+    scaled: bool,
+    /// The mode (width, height, refresh) in which the display refused to
+    /// scale the primary plane: not asked again there.
+    no_scaling: Option<Mode>,
     /// The video plane shows video now (not the UI buffers).
     in_planes: bool,
     ui_bufs: Option<UiBuffers>,
@@ -347,6 +353,8 @@ impl KmsDisplay {
             hdr_blob: None,
             planes,
             primary,
+            scaled: false,
+            no_scaling: None,
             in_planes: false,
             ui_bufs: None,
             ui_front: 0,

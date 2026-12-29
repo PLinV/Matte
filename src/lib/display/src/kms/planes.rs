@@ -259,10 +259,10 @@ pub(super) fn find(card: &Card, crtc: crtc::Handle) -> Option<Planes> {
 
 /// The primary plane, driven by atomic commits to show a buffer the GPU
 /// drew with the fence its drawing ends with (explicit sync, decision
-/// 0044): its framebuffer and fence properties.
+/// 0044), or one of another size, which the display scales.
 pub(super) struct Primary {
     plane: plane::Handle,
-    fb_id: property::Handle,
+    pp: PlaneProps,
     in_fence: property::Handle,
 }
 
@@ -274,7 +274,7 @@ impl Primary {
         let mut req = AtomicModeReq::new();
         req.add_property(
             self.plane,
-            self.fb_id,
+            self.pp.fb_id,
             property::Value::Framebuffer(Some(fb)),
         );
         req.add_raw_property(
@@ -282,6 +282,31 @@ impl Primary {
             self.in_fence,
             fence.as_raw_fd() as i64 as u64,
         );
+        req
+    }
+
+    /// A commit putting the whole of `fb` (`from` its size) on the whole
+    /// screen (`to`), scaled by the display if they differ, once `fence`
+    /// signals, if given.
+    pub(super) fn fit(
+        &self,
+        crtc: crtc::Handle,
+        fb: framebuffer::Handle,
+        from: (u32, u32),
+        to: (u32, u32),
+        fence: Option<BorrowedFd<'_>>,
+    ) -> AtomicModeReq {
+        use std::os::fd::AsRawFd;
+        let mut req = AtomicModeReq::new();
+        set_plane(
+            &mut req,
+            self.plane,
+            &self.pp,
+            Some((fb, crtc, [0, 0, from.0, from.1], (0, 0, to.0, to.1))),
+        );
+        if let Some(f) = fence {
+            req.add_raw_property(self.plane.into(), self.in_fence, f.as_raw_fd() as i64 as u64);
+        }
         req
     }
 }
@@ -306,10 +331,11 @@ pub(super) fn primary(card: &Card, crtc: crtc::Handle) -> Option<Primary> {
             v.is_some() && v == enum_value(card, h, "type", "Primary")
         })
         .find_map(|h| {
+            let pp = PlaneProps::read(card, h)?;
             Some(Primary {
                 plane: h,
-                fb_id: find_prop(card, h, "FB_ID")?,
-                in_fence: find_prop(card, h, "IN_FENCE_FD")?,
+                in_fence: pp.in_fence?,
+                pp,
             })
         })
 }
