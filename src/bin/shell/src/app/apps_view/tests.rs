@@ -158,3 +158,14 @@ fn the_tv_stays_as_it_is_without_a_rate() {
     s.stream_stop(None, false);
     assert!(s.revert_mode_at.is_none());
 }
+
+#[test]
+fn a_full_storage_is_why_an_app_cannot_start() {
+    let full = std::io::Error::from_raw_os_error(libc::ENOSPC);
+    assert_eq!(
+        start_failure("Files", &full),
+        "Files couldn't start: the storage is full"
+    );
+    let missing = std::io::Error::from_raw_os_error(libc::ENOENT);
+    assert_eq!(start_failure("Files", &missing), "Files couldn't start");
+}

@@ -4584,15 +4584,19 @@ msgid "{} isn't installed"
 msgstr ""
 
 #: src/bin/shell/src/app/apps_view.rs
-msgid "{} couldn't start"
-msgstr ""
-
-#: src/bin/shell/src/app/apps_view.rs
 msgid "No app opens {} links"
 msgstr ""
 
 #: src/bin/shell/src/app/apps_view.rs
 msgid "{} stopped unexpectedly{}"
+msgstr ""
+
+#: src/bin/shell/src/app/apps_view.rs
+msgid "{} couldn't start: the storage is full"
+msgstr ""
+
+#: src/bin/shell/src/app/apps_view.rs
+msgid "{} couldn't start"
 msgstr ""
 
 #: src/bin/shell/src/app/audio_stream.rs

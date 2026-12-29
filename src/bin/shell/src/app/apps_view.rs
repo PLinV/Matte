@@ -323,7 +323,7 @@ impl Shell {
             }
             Err(e) => {
                 log::error!("apps: can't start {id}: {e}");
-                self.toast(tr!("{} couldn't start", entry.manifest.name), 2);
+                self.toast(start_failure(&entry.manifest.name, &e), 2);
             }
         }
     }
@@ -557,6 +557,14 @@ impl Shell {
                 });
             }
         }
+    }
+}
+
+/// What the viewer reads when app `name` can't start.
+fn start_failure(name: &str, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull => tr!("{} couldn't start: the storage is full", name),
+        _ => tr!("{} couldn't start", name),
     }
 }
 
