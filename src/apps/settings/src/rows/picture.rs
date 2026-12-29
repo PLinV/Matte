@@ -105,6 +105,25 @@ impl Settings {
         rows.push(RowId::RefreshRate, tr!("Refresh rate"), value)
             .description = tr!("Video may switch to its own rate, then back.").into();
 
+        // Nothing to choose at 1080p and below, or where the CPU draws.
+        let drawn = disp
+            .as_ref()
+            .filter(|d| d.ui_mode.height > 1080)
+            .and_then(|d| d.ui_size);
+        if let Some((w, h)) = drawn {
+            let sharp = s.menu_sharpness;
+            let value = match sharp {
+                MenuSharpness::Auto => tr!("Auto · {}", Mode::new(w, h, 0.0).size_label()),
+                _ => sharp.label(),
+            };
+            rows.push(
+                RowId::Choice(ChoiceKind::MenuSharpness),
+                tr!("Menu sharpness"),
+                value,
+            )
+            .description = menu_sharpness_description(sharp).into();
+        }
+
         let matching = self.effective_frame_rate_matching();
         let r = rows.push(
             RowId::PreferRefreshMultiples,

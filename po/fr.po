@@ -1867,6 +1867,15 @@ msgid "How HDR video looks on a TV that isn't in HDR."
 msgstr "L'aspect des vidéos HDR sur une TV qui n'est pas en HDR."
 
 #: src/apps/settings/src/choice/options.rs
+#: src/apps/settings/src/rows/picture.rs
+msgid "Menu sharpness"
+msgstr "Netteté des menus"
+
+#: src/apps/settings/src/choice/options.rs
+msgid "The resolution menus are drawn at, then scaled to the TV's. Video isn't affected."
+msgstr "La résolution à laquelle les menus sont dessinés, puis mis à l'échelle de la TV. La vidéo n'est pas concernée."
+
+#: src/apps/settings/src/choice/options.rs
 msgid "Whether the processor decodes video the hardware can't. It can't keep up with every video."
 msgstr "Si le processeur décode les vidéos que le matériel ne sait pas décoder. Il ne suit pas toutes les vidéos."
 
@@ -2914,6 +2923,22 @@ msgstr "Seules les vidéos que le matériel décode sont lues."
 #: src/bin/shell/src/app/system.rs
 msgid "{} and {}"
 msgstr "{} et {}"
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "As sharp as this box draws smoothly."
+msgstr "Aussi nets que cette box les dessine avec fluidité."
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Fastest. Text is softer on a 4K TV."
+msgstr "Le plus rapide. Le texte est moins net sur une TV 4K."
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Between the two."
+msgstr "Entre les deux."
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Sharpest. Menus may stutter in 4K."
+msgstr "Le plus net. Les menus peuvent saccader en 4K."
 
 #: src/apps/settings/src/rows/mod.rs
 msgid "As mastered, highlights rolled off."
@@ -5693,6 +5718,10 @@ msgstr "Cinéma"
 #: src/lib/settings/src/choices.rs
 msgid "Reference"
 msgstr "Référence"
+
+#: src/lib/settings/src/choices.rs
+msgid "Same as the TV"
+msgstr "Comme la TV"
 
 #: src/lib/settings/src/choices.rs
 msgid "Decode to PCM"

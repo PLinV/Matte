@@ -151,6 +151,17 @@ impl Shell {
         self.store.get().show_ui_fps
     }
 
+    pub fn menu_sharpness(&self) -> matte_settings::MenuSharpness {
+        self.store.get().menu_sharpness
+    }
+
+    /// The GPU was timed for Auto menu sharpness: kept for the next boots.
+    pub fn gpu_measured(&mut self, measured: (String, u64)) {
+        if let Err(e) = self.store.update(move |s| s.gpu_layer_us = Some(measured.clone())) {
+            log::warn!("settings: the GPU's time isn't saved: {e}");
+        }
+    }
+
     pub fn set_ui_fps(&self, fps: i32) {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_ui_fps(fps);

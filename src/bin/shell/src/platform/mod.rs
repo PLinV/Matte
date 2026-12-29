@@ -1,6 +1,7 @@
 pub mod gpu;
 pub mod headless;
 pub mod kms;
+pub mod ui_size;
 pub mod video;
 
 use slint::platform::software_renderer::{PremultipliedRgbaColor, TargetPixel};

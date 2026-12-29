@@ -115,8 +115,8 @@ pub struct GpuWindow {
 /// What the final pass makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Post {
-    /// The whole screen in the TV's HDR signal (1 PQ, 2 HLG), 10-bit, for
-    /// the primary plane.
+    /// The whole screen for the primary plane: in the TV's HDR signal (1
+    /// PQ, 2 HLG), 10-bit, or in SDR (0), the UI scaled to it.
     Screen { signal: u8 },
     /// The UI plane above video: the UI with its transparency, in the HDR
     /// signal if the TV is in one (0: SDR).
@@ -334,7 +334,26 @@ impl GpuWindow {
         Ok(())
     }
 
-    /// Draw the UI and show it as it is.
+    /// How long the GPU takes to blend a layer of the screen
+    /// (`Compositor::layer_time`), for the size to draw the UI at.
+    pub fn layer_time(&self, display: &mut KmsDisplay) -> Result<std::time::Duration, String> {
+        let r = self
+            .with_compositor(|c| {
+                c.layer_time(
+                    display.size(),
+                    || display.primary_modifiers(matte_gl::XRGB8888),
+                    || self.gl.borrow().fence(),
+                )
+            })
+            .ok_or("no compositor")
+            .map_err(String::from)
+            .and_then(|r| r);
+        self.trim_post(display);
+        r
+    }
+
+    /// Draw the UI and show it as it is, scaled by the display if it is
+    /// smaller than the screen.
     pub fn render_and_present(&self, display: &mut KmsDisplay) -> Result<(), String> {
         self.render_then(display, false)
     }
@@ -354,6 +373,11 @@ impl GpuWindow {
         } else {
             display.present_gpu(&buffer, fence)
         };
+        if r.is_err() {
+            // Not shown: the surface's again.
+            self.held.borrow_mut().retain(|&k| k != b.key);
+            self.gl.borrow().release(b.key);
+        }
         self.give_back(display);
         r.map_err(|e| e.to_string())
     }
@@ -491,6 +515,8 @@ impl GpuWindow {
         let c = c.as_mut().ok_or("no compositor")?;
         c.grab_ui(gl.surface_size().ok_or("no surface")?)?;
         let (fourcc, signal, clear) = match post {
+            // Not the UI plane's format: the planes may take other layouts.
+            Post::Screen { signal: 0 } => (matte_gl::XRGB8888, 0, [0.0, 0.0, 0.0, 1.0]),
             Post::Screen { signal } => (matte_gl::ARGB2101010, signal, [0.0, 0.0, 0.0, 1.0]),
             Post::UiPlane { signal } => (matte_gl::ARGB8888, signal, [0.0; 4]),
         };
@@ -498,6 +524,7 @@ impl GpuWindow {
             size,
             fourcc,
             || match post {
+                Post::Screen { signal: 0 } => display.primary_modifiers(fourcc),
                 // Shown as XRGB2101010, as the display's own HDR buffers.
                 Post::Screen { .. } => display.primary_modifiers(matte_gl::XRGB2101010),
                 Post::UiPlane { .. } => display.ui_plane_modifiers(fourcc),
@@ -532,8 +559,15 @@ impl GpuWindow {
 
     /// The whole screen made by the final pass ([`Post::Screen`]), shown.
     /// Whether it was: if not, why is logged and the next frames go
-    /// another way (read back).
-    pub fn present_post(&self, display: &mut KmsDisplay, post: Post, under: Under<'_>) -> bool {
+    /// another way (read back). `ahead`: without waiting until it is on
+    /// screen.
+    pub fn present_post(
+        &self,
+        display: &mut KmsDisplay,
+        post: Post,
+        under: Under<'_>,
+        ahead: bool,
+    ) -> bool {
         let (b, fence) = match self.render_post(display, post, under) {
             Ok(b) => b,
             Err(e) => {
@@ -541,7 +575,12 @@ impl GpuWindow {
                 return false;
             }
         };
-        let r = display.present_gpu(&b, fence.as_ref().map(|f| f.as_fd()));
+        let fence = fence.as_ref().map(|f| f.as_fd());
+        let r = if ahead {
+            display.present_gpu_ahead(&b, fence)
+        } else {
+            display.present_gpu(&b, fence)
+        };
         self.post_done(b.key, r.is_ok());
         self.give_back(display);
         match r {

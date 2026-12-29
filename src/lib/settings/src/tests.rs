@@ -291,7 +291,13 @@ fn refresh_rate_round_trips_and_auto_is_omitted() {
     s.update(|s| s.ui_refresh_hz = Some(50.0)).unwrap();
     assert_eq!(Store::open_at(path.clone()).get().ui_refresh_hz, Some(50.0));
     s.update(|s| s.ui_resolution = Some((1920, 1080))).unwrap();
-    assert_eq!(Store::open_at(path).get().ui_resolution, Some((1920, 1080)));
+    s.update(|s| s.menu_sharpness = MenuSharpness::P1440).unwrap();
+    let saved = Store::open_at(path.clone());
+    assert_eq!(saved.get().ui_resolution, Some((1920, 1080)));
+    assert_eq!(saved.get().menu_sharpness, MenuSharpness::P1440);
+    assert!(std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("menu_sharpness = \"1440p\""));
 }
 
 #[test]

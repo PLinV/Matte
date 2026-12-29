@@ -187,6 +187,8 @@ impl Kms {
             Some(matte_display::hdr::Eotf::Hlg) => 2,
         };
         let post = g.can_post();
+        // The UI is drawn smaller than the screen (`ui_size`).
+        let scaled = g.window().size() != PhysicalSize::new(width, self.size.get().1);
         // Video composed by the GPU: in SDR shown as drawn, in HDR through
         // the final pass (10-bit).
         let gl = g.can_compose() && g.no_scanout().is_none() && (signal == 0 || post);
@@ -207,13 +209,15 @@ impl Kms {
                 drop(video);
                 let t = Instant::now();
                 let mut disp = self.display.borrow_mut();
-                let shown = if signal != 0 {
-                    g.present_post(&mut disp, Post::Screen { signal }, Under::Video)
+                // Only the video changed: the next frame is prepared
+                // while this one waits for the screen. With the UI,
+                // apps are told theirs is on screen: it must be.
+                let ahead = new && !(wanted || fresh || resized);
+                let shown = if signal != 0 || scaled {
+                    // Video at the screen's size, the UI scaled over it.
+                    let ahead = ahead && signal == 0;
+                    g.present_post(&mut disp, Post::Screen { signal }, Under::Video, ahead)
                 } else {
-                    // Only the video changed: the next frame is prepared
-                    // while this one waits for the screen. With the UI,
-                    // apps are told theirs is on screen: it must be.
-                    let ahead = new && !(wanted || fresh || resized);
                     match g.render_composed_and_present(&mut disp, ahead) {
                         Ok(()) => true,
                         Err(e) => {
@@ -255,10 +259,8 @@ impl Kms {
                     *scanned_out = true;
                     return drew;
                 }
-                // A failed post pass needs a full-size surface for CPU readback.
-                if g.window().size() != PhysicalSize::new(width, self.size.get().1) {
-                    g.window().request_redraw();
-                    return false;
+                if scaled {
+                    return self.draw_full_size(g);
                 }
                 video = self.video.borrow_mut();
                 let Some(v) = video.as_mut() else {
@@ -276,6 +278,9 @@ impl Kms {
                 }
                 self.show_video(v, drew, gl);
                 return drew;
+            }
+            if scaled {
+                return self.draw_full_size(g);
             }
             let all = std::mem::take(&mut v.fresh) || resized || *scanned_out;
             let drew = wanted || all;
@@ -296,13 +301,32 @@ impl Kms {
         }
         let t = Instant::now();
         let mut disp = self.display.borrow_mut();
-        if signal != 0 && post && g.present_post(&mut disp, Post::Screen { signal }, Under::Nothing)
+        if signal != 0 && post && g.present_post(&mut disp, Post::Screen { signal }, Under::Nothing, false)
         {
             *scanned_out = true;
             self.log_frame(t);
             return true;
         }
         let readback = disp.hdr().is_some() || g.no_scanout().is_some();
+        if !readback && scaled {
+            // Scaled by the display, for nothing, else by the GPU.
+            let mut shown = false;
+            if disp.may_scale() {
+                match g.render_and_present(&mut disp) {
+                    Ok(()) => shown = true,
+                    Err(e) => log::info!("gpu: the display doesn't scale the UI ({e}): the GPU does"),
+                }
+            }
+            let screen = Post::Screen { signal: 0 };
+            if shown || g.present_post(&mut disp, screen, Under::Nothing, false) {
+                *scanned_out = true;
+                self.log_frame(t);
+                return true;
+            }
+        }
+        if scaled {
+            return self.draw_full_size(g);
+        }
         if !readback {
             match g.render_and_present(&mut disp) {
                 Ok(()) => {
@@ -345,6 +369,15 @@ impl Kms {
         }
     }
 
+    /// The CPU makes this frame, from the UI read back at the screen's size:
+    /// the next one is drawn at it. Nothing was drawn.
+    fn draw_full_size(&self, g: &GpuWindow) -> bool {
+        self.full_size.set(true);
+        self.redraw_all.set(true);
+        g.window().request_redraw();
+        false
+    }
+
     /// Video on its plane, the UI plane's buffer drawn by the GPU (directly
     /// into the window's ARGB8888 surface in SDR, or through the final pass
     /// in HDR): drawn again when the UI or the subtitles changed, the plane
@@ -363,7 +396,14 @@ impl Kms {
             }
             (new, redraw, v.running() && v.on_plane() && !fresh)
         };
-        let defer = running && signal != 0 && self.display.borrow().info.driver == "vc4";
+        // The UI drawn smaller than the screen: the final pass scales it,
+        // over subtitles at the screen's size.
+        let scaled = {
+            let (w, h) = self.size.get();
+            g.window().size() != PhysicalSize::new(w, h)
+        };
+        let defer =
+            running && (signal != 0 || scaled) && self.display.borrow().info.driver == "vc4";
         let pending = g.take_ui(defer);
         if redraw && !matches!(pending, Ok(None)) {
             g.window().request_redraw();
@@ -377,7 +417,7 @@ impl Kms {
         let ui = if let Ok(Some((b, fence))) = pending {
             Some((b, Some(fence)))
         } else if draw {
-            let direct_res = if signal == 0 && g.can_direct_ui_plane() {
+            let direct_res = if signal == 0 && !scaled && g.can_direct_ui_plane() {
                 match g.render_ui_plane(&self.display.borrow()) {
                     Ok(Some(res)) => {
                         direct = true;

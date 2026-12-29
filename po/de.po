@@ -1867,6 +1867,15 @@ msgid "How HDR video looks on a TV that isn't in HDR."
 msgstr "Wie HDR-Videos auf einem Fernseher ohne HDR aussehen."
 
 #: src/apps/settings/src/choice/options.rs
+#: src/apps/settings/src/rows/picture.rs
+msgid "Menu sharpness"
+msgstr "Menüschärfe"
+
+#: src/apps/settings/src/choice/options.rs
+msgid "The resolution menus are drawn at, then scaled to the TV's. Video isn't affected."
+msgstr "Die Auflösung, in der Menüs gezeichnet und dann auf die des Fernsehers skaliert werden. Videos sind nicht betroffen."
+
+#: src/apps/settings/src/choice/options.rs
 msgid "Whether the processor decodes video the hardware can't. It can't keep up with every video."
 msgstr "Ob der Prozessor Videos dekodiert, die die Hardware nicht kann. Er schafft nicht jedes Video."
 
@@ -2914,6 +2923,22 @@ msgstr "Nur Videos, die die Hardware dekodiert, werden abgespielt."
 #: src/bin/shell/src/app/system.rs
 msgid "{} and {}"
 msgstr "{} und {}"
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "As sharp as this box draws smoothly."
+msgstr "So scharf, wie diese Box flüssig zeichnet."
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Fastest. Text is softer on a 4K TV."
+msgstr "Am schnellsten. Text ist auf einem 4K-Fernseher weicher."
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Between the two."
+msgstr "Dazwischen."
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Sharpest. Menus may stutter in 4K."
+msgstr "Am schärfsten. Menüs können in 4K ruckeln."
 
 #: src/apps/settings/src/rows/mod.rs
 msgid "As mastered, highlights rolled off."
@@ -5693,6 +5718,10 @@ msgstr "Filmisch"
 #: src/lib/settings/src/choices.rs
 msgid "Reference"
 msgstr "Referenz"
+
+#: src/lib/settings/src/choices.rs
+msgid "Same as the TV"
+msgstr "Wie der Fernseher"
 
 #: src/lib/settings/src/choices.rs
 msgid "Decode to PCM"

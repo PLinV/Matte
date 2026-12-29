@@ -191,6 +191,13 @@ pub struct Settings {
     /// after the user confirmed the TV shows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui_resolution: Option<(u32, u32)>,
+    /// The size the menus are drawn at, up to the resolution's.
+    pub menu_sharpness: MenuSharpness,
+    /// How long the GPU took to blend a layer of the screen, in
+    /// microseconds, and which GPU, driver and screen that was: what
+    /// `MenuSharpness::Auto` goes by. The shell measures it once for each.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_layer_us: Option<(String, u64)>,
     /// Whether waking the box also switches the TV to our HDMI input (CEC
     /// "Active Source"). Off by default: never pull the TV away from what
     /// someone else is watching unless asked.
@@ -312,6 +319,8 @@ impl Default for Settings {
             keyboard_layouts: Default::default(),
             ui_refresh_hz: None,
             ui_resolution: None,
+            menu_sharpness: MenuSharpness::Auto,
+            gpu_layer_us: None,
             cec_take_over_input: false,
             cec_follow_tv_standby: true,
             wifi_enabled: true,

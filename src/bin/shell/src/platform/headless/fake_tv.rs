@@ -87,6 +87,7 @@ impl app::Host for FakeTv {
             gpu_compose: false,
             gpu_tone_map: false,
             ui_renderer: "CPU · a headless run".into(),
+            ui_size: None,
             max_bpc: Some((8, 12)),
             hdr_metadata: self.hdr,
         })

@@ -5,6 +5,7 @@
 
 use crate::app::{DisplayState, Host};
 use crate::platform::gpu::{row_rects, GpuWindow, Post, Under};
+use crate::platform::ui_size;
 use crate::platform::video::{PlaneOutcome, VideoLayer};
 use crate::platform::Xrgb;
 use crate::{services, with_shell, AppWindow};
@@ -20,7 +21,7 @@ use matte_display::kms::KmsDisplay;
 use matte_display::Mode;
 use matte_input::{EvdevReader, InputDevice, InputEvent};
 use matte_policy::{DisplayPolicy, Keymap, TextMap};
-use matte_settings::KeyboardLayout;
+use matte_settings::{KeyboardLayout, MenuSharpness};
 
 mod frame;
 mod host;
@@ -137,6 +138,16 @@ struct Kms {
     shadow: RefCell<Vec<Xrgb>>,
     /// Size of `shadow` (the display's, until a resolution change).
     size: Cell<(u32, u32)>,
+    /// The size the UI is drawn at (`platform::ui_size`): the viewer's
+    /// choice, and what the GPU's time gives on Auto (its key, a layer's
+    /// time in microseconds).
+    sharpness: Cell<MenuSharpness>,
+    layer_us: RefCell<Option<(String, u64)>>,
+    /// This title's frames take the CPU: the UI at the screen's size, for
+    /// it to be read back.
+    full_size: Cell<bool>,
+    /// `layer_us` is in the settings (or there is nothing to save).
+    layer_saved: Cell<bool>,
     blanked: Rc<Cell<bool>>,
     /// Video playing under the UI, see `platform::video`.
     video: Rc<RefCell<Option<VideoLayer>>>,
@@ -255,12 +266,14 @@ impl Kms {
         }
         let window = self.ui.window();
         if let Ui::Gpu(g) = &self.ui {
+            let wanted = self.ui_size(g, size);
             let scaled = self.display.borrow().hdr().is_some()
                 && self.display.borrow().info.driver == "vc4"
                 && self.display.borrow().info.video_planes
                 && self.video.borrow().as_ref().is_some_and(VideoLayer::planes)
                 && g.can_post();
-            let target = overlay_size(size, scaled);
+            let overlay = overlay_size(size, scaled);
+            let target = if overlay.1 < wanted.1 { overlay } else { wanted };
             if resized || window.size() != PhysicalSize::new(target.0, target.1) {
                 let resize = g.resize(&mut self.display.borrow_mut(), target);
                 if let Err(e) = resize {
@@ -281,6 +294,56 @@ impl Kms {
             fit_window(window, size);
         }
         resized
+    }
+
+    /// The size to draw the UI at on a screen of `size`. Below it, the final
+    /// pass must work: it scales the UI where the display doesn't, and puts
+    /// it over video.
+    fn ui_size(&self, g: &GpuWindow, size: (u32, u32)) -> (u32, u32) {
+        if self.video.borrow().is_none() {
+            self.full_size.set(false);
+        }
+        if !ui_size::scalable(size) || !g.can_post() || self.full_size.get() {
+            return size;
+        }
+        if let Some(s) = with_shell(|s| s.menu_sharpness()) {
+            self.sharpness.set(s);
+        }
+        if let Some(chosen) = ui_size::chosen(self.sharpness.get(), size) {
+            return chosen;
+        }
+        // The menus' refresh rate: a video's own must not change the size.
+        let hz = self.display.borrow().ui_mode.refresh;
+        let key = format!("{} {}x{}", g.describe(), size.0, size.1);
+        let known = self.layer_us.borrow().clone().filter(|(k, _)| *k == key);
+        let us = match known {
+            Some((_, us)) => us,
+            None => {
+                let us = match g.layer_time(&mut self.display.borrow_mut()) {
+                    Ok(t) => {
+                        self.layer_saved.set(false);
+                        t.as_micros() as u64
+                    }
+                    Err(e) => {
+                        // Not asked again until the next boot: as a GPU too
+                        // slow for more.
+                        log::warn!("gpu: can't be timed ({e}): the UI is drawn at its smallest");
+                        u32::MAX as u64
+                    }
+                };
+                log::info!("gpu: {us} us to blend a layer of {}x{}", size.0, size.1);
+                *self.layer_us.borrow_mut() = Some((key, us));
+                us
+            }
+        };
+        // The shell may not be there yet on the first frame.
+        if !self.layer_saved.get() {
+            let measured = self.layer_us.borrow().clone();
+            if let Some(m) = measured {
+                self.layer_saved.set(with_shell(|s| s.gpu_measured(m)).is_some());
+            }
+        }
+        ui_size::auto(size, hz, Duration::from_micros(us))
     }
 
     /// How long the loop may wait for an event: not at all while animating,
@@ -453,6 +516,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         display: display.clone(),
         shadow: RefCell::new(vec![Xrgb(0); (w * h) as usize]),
         size: Cell::new((w, h)),
+        sharpness: Cell::new(settings.menu_sharpness),
+        layer_saved: Cell::new(true),
+        layer_us: RefCell::new(settings.gpu_layer_us.clone()),
+        full_size: Cell::new(false),
         blanked: blanked.clone(),
         video: video.clone(),
         redraw_all: redraw_all.clone(),

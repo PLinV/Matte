@@ -119,6 +119,8 @@ pub struct DisplayState {
     pub gpu_tone_map: bool,
     /// What draws the UI, for Settings > System > Developer.
     pub ui_renderer: String,
+    /// The size the UI is drawn at, before it is scaled to the mode's.
+    pub ui_size: Option<(u32, u32)>,
     /// The connector's `max bpc` value and the most the driver allows.
     pub max_bpc: Option<(u64, u64)>,
     /// The driver can send HDR metadata to the TV.

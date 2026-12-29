@@ -123,6 +123,9 @@ pub struct DisplayInfo {
     /// and why the GPU doesn't.
     #[serde(default)]
     pub ui_renderer: String,
+    /// The size the UI is drawn at, before it is scaled to the mode's.
+    #[serde(default)]
+    pub ui_size: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

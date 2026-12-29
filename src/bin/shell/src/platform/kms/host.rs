@@ -53,6 +53,10 @@ impl Host for KmsHost {
             card_node: d.info.card_node.clone(),
             plane_formats: d.info.plane_formats.clone(),
             ui_renderer: self.renderer.clone(),
+            ui_size: match &self.ui {
+                Ui::Gpu(g) => Some((g.window().size().width, g.window().size().height)),
+                Ui::Software(_) => None,
+            },
             gpu_compose: !self.gl_refused.get()
                 && matches!(&self.ui, Ui::Gpu(g) if g.can_compose() && g.no_scanout().is_none()),
             gpu_tone_map: !self.gl_refused.get()

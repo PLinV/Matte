@@ -787,6 +787,7 @@ mod tests {
             vrr_capable: false,
             video_planes: false,
             ui_renderer: "GPU · virgl, OpenGL ES 3.2".into(),
+            ui_size: None,
             edid: Some(e),
             driver: "virtio_gpu".into(),
             max_bpc: None,

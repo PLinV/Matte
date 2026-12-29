@@ -43,7 +43,7 @@ use matte_display::Mode;
 use matte_ipc::*;
 use matte_policy::DisplayPolicy;
 use matte_settings::{
-    FrameRateMatching, HdrMode, KeyboardLayout, PowerButton, SoftwareDecoding, Store,
+    FrameRateMatching, HdrMode, KeyboardLayout, MenuSharpness, PowerButton, SoftwareDecoding, Store,
     SubtitleBackground, SubtitleColour, SubtitleHdrBrightness, SubtitleSize, SurroundMode,
     ToneMapping,
 };
@@ -91,6 +91,8 @@ pub struct DisplayState {
     pub video_planes: bool,
     /// What draws the UI: "GPU · ..." or "CPU · why".
     pub ui_renderer: String,
+    /// The size the menus are drawn at, before they are scaled to the mode's.
+    pub ui_size: Option<(u32, u32)>,
 }
 
 impl DisplayState {
@@ -114,6 +116,7 @@ impl DisplayState {
             hdr_metadata: d.hdr_metadata,
             video_planes: d.video_planes,
             ui_renderer: d.ui_renderer,
+            ui_size: d.ui_size,
         }
     }
 

@@ -202,6 +202,31 @@ Done:
   or the display won't show it, the pass is given up for the session and
   the frame is read back for the CPU, as before.
 
+- **The UI drawn below the screen's size** (`platform::ui_size`). A small
+  GPU can't draw menus at 2160p in a refresh: on an i7-11850H (Tiger Lake
+  GT1) frames took 24 to 33 ms, at 350 to 600 MHz: menus draw in bursts too
+  short for the driver to raise the clock. Settings > Picture > Advanced >
+  Menu sharpness (`menu_sharpness`: `auto`, `1080p`, `1440p`, `native`)
+  sets the size of the window's surface; apps draw at its scale.
+  - *Scaling*: the primary plane scales the surface (an atomic commit with
+    its source and screen rectangles; the drivers that can't refuse it, and
+    aren't asked again in that mode), else the final pass draws it, filtered,
+    into a buffer of the screen's size. virtio-gpu always takes the pass.
+  - *Video* keeps the screen's size: on its plane, or composed by the final
+    pass, subtitles too; only the UI over it is scaled. The size doesn't
+    change when a video starts, which would make every app draw again.
+  - *Auto*: no list of GPUs. The shell times one layer blended over the
+    screen (`Compositor::layer_time`): five bursts with rests between them,
+    waited for through a fence as the display does, for the clock menus
+    really get. (Under a steady load the same GPU is 3.5 times faster and
+    would pass for a fast one.) A menu is taken as 9 such layers, which
+    gives 27 ms for the GPU above; the largest of the screen's size, 1440p
+    and 1080p that stays within 70% of a refresh is used. It takes a
+    quarter of a second, once for a GPU, driver and resolution
+    (`gpu_layer_us` in the settings).
+  - Where the CPU makes the frames (no final pass, a title whose frames the
+    GPU refuses), the UI is drawn at the screen's size, as before.
+
 Not done, and why:
 
 - **The Pi's video decoders**: HEVC now goes through Raspberry Pi's FFmpeg

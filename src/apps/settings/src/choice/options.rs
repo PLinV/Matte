@@ -31,6 +31,7 @@ impl Settings {
         match kind {
             ChoiceKind::Hdr => self.hdr_choices(),
             ChoiceKind::ToneMapping => self.tone_mapping_choices(),
+            ChoiceKind::MenuSharpness => self.menu_sharpness_choices(),
             ChoiceKind::SoftwareDecoding => self.software_decoding_choices(),
             ChoiceKind::UpdateChannel => self.update_channel_choices(),
             ChoiceKind::FrameRate => self.frame_rate_choices(),
@@ -100,6 +101,25 @@ impl Settings {
                         tone_mapping_description(t),
                         None,
                         ChoiceValue::ToneMapping(t),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The size the menus are drawn at.
+    fn menu_sharpness_choices(&self) -> Choices {
+        (
+            tr!("Menu sharpness"),
+            tr!("The resolution menus are drawn at, then scaled to the TV's. Video isn't affected."),
+            MenuSharpness::ALL
+                .into_iter()
+                .map(|m| {
+                    opt(
+                        m.label(),
+                        menu_sharpness_description(m),
+                        None,
+                        ChoiceValue::MenuSharpness(m),
                     )
                 })
                 .collect(),

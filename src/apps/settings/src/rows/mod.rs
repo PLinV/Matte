@@ -276,6 +276,15 @@ impl Settings {
     }
 }
 
+pub(super) fn menu_sharpness_description(m: MenuSharpness) -> String {
+    match m {
+        MenuSharpness::Auto => tr!("As sharp as this box draws smoothly."),
+        MenuSharpness::P1080 => tr!("Fastest. Text is softer on a 4K TV."),
+        MenuSharpness::P1440 => tr!("Between the two."),
+        MenuSharpness::Native => tr!("Sharpest. Menus may stutter in 4K."),
+    }
+}
+
 pub(super) fn tone_mapping_description(t: ToneMapping) -> String {
     match t {
         ToneMapping::Natural => tr!("As mastered, highlights rolled off."),

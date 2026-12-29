@@ -7,6 +7,8 @@ mod options;
 pub(super) enum ChoiceKind {
     Hdr,
     ToneMapping,
+    /// The size the menus are drawn at (decision 0044).
+    MenuSharpness,
     FrameRate,
     /// Whether the CPU decodes video the hardware can't (decision 0063).
     SoftwareDecoding,
@@ -47,6 +49,7 @@ pub(super) enum ChoiceKind {
 pub(super) enum ChoiceValue {
     Hdr(HdrMode),
     ToneMapping(ToneMapping),
+    MenuSharpness(MenuSharpness),
     SoftwareDecoding(SoftwareDecoding),
     UpdateChannel(matte_api::update::Channel),
     FrameRate(FrameRateMatching),
@@ -364,6 +367,7 @@ impl Settings {
         match *kind {
             ChoiceKind::Hdr => Some(ChoiceValue::Hdr(self.effective_hdr())),
             ChoiceKind::ToneMapping => Some(ChoiceValue::ToneMapping(s.tone_mapping)),
+            ChoiceKind::MenuSharpness => Some(ChoiceValue::MenuSharpness(s.menu_sharpness)),
             ChoiceKind::SoftwareDecoding => {
                 Some(ChoiceValue::SoftwareDecoding(s.software_decoding))
             }
@@ -505,6 +509,7 @@ impl Settings {
         let res = match o.value {
             ChoiceValue::Hdr(v) => self.store.update(move |s| s.hdr = v),
             ChoiceValue::ToneMapping(v) => self.store.update(move |s| s.tone_mapping = v),
+            ChoiceValue::MenuSharpness(v) => self.store.update(move |s| s.menu_sharpness = v),
             ChoiceValue::SoftwareDecoding(v) => self.store.update(move |s| s.software_decoding = v),
             ChoiceValue::UpdateChannel(c) => {
                 crate::services::update_call(

@@ -6,7 +6,7 @@ place. Everyday settings are on a category's own page; what hardly
 anyone changes is on a page below it, usually named Advanced. In order:
 
 1. **Picture**: HDR, Tone mapping, Match content frame rate, then what
-   the TV reports. Advanced: the menus' Resolution and Refresh rate,
+   the TV reports. Advanced: the menus' Resolution, Refresh rate and Menu sharpness,
    Prefer refresh rate multiples, and Software video decoding, a page of
    its own (the mode, and the codecs where the viewer chooses them;
    decision 0063).

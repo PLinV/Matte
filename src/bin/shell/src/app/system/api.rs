@@ -24,6 +24,7 @@ impl Shell {
             hdr_metadata: d.hdr_metadata,
             video_planes: d.video_planes,
             ui_renderer: d.ui_renderer.clone(),
+            ui_size: d.ui_size,
         })
     }
 

@@ -1866,6 +1866,15 @@ msgid "How HDR video looks on a TV that isn't in HDR."
 msgstr ""
 
 #: src/apps/settings/src/choice/options.rs
+#: src/apps/settings/src/rows/picture.rs
+msgid "Menu sharpness"
+msgstr ""
+
+#: src/apps/settings/src/choice/options.rs
+msgid "The resolution menus are drawn at, then scaled to the TV's. Video isn't affected."
+msgstr ""
+
+#: src/apps/settings/src/choice/options.rs
 msgid "Whether the processor decodes video the hardware can't. It can't keep up with every video."
 msgstr ""
 
@@ -2912,6 +2921,22 @@ msgstr ""
 #: src/apps/settings/src/rows/mod.rs
 #: src/bin/shell/src/app/system.rs
 msgid "{} and {}"
+msgstr ""
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "As sharp as this box draws smoothly."
+msgstr ""
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Fastest. Text is softer on a 4K TV."
+msgstr ""
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Between the two."
+msgstr ""
+
+#: src/apps/settings/src/rows/mod.rs
+msgid "Sharpest. Menus may stutter in 4K."
 msgstr ""
 
 #: src/apps/settings/src/rows/mod.rs
@@ -5691,6 +5716,10 @@ msgstr ""
 
 #: src/lib/settings/src/choices.rs
 msgid "Reference"
+msgstr ""
+
+#: src/lib/settings/src/choices.rs
+msgid "Same as the TV"
 msgstr ""
 
 #: src/lib/settings/src/choices.rs

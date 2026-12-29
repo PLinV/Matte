@@ -90,6 +90,35 @@ impl ToneMapping {
     }
 }
 
+/// The size the GPU draws the menus at, before they are scaled to the TV's
+/// resolution (decision 0044). Video keeps the TV's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MenuSharpness {
+    /// The largest this GPU draws fast enough, measured.
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "1440p")]
+    P1440,
+    /// The TV's resolution, whatever the GPU.
+    #[serde(rename = "native")]
+    Native,
+}
+
+impl MenuSharpness {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::P1080, Self::P1440, Self::Native];
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Auto => tr!("Auto"),
+            Self::P1080 => "1080p".into(),
+            Self::P1440 => "1440p".into(),
+            Self::Native => tr!("Same as the TV"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SurroundMode {
