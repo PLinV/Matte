@@ -660,6 +660,112 @@ fn subtitles_as_a_layer() {
         .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
 }
 
+/// A PGS stream (a Blu-ray's subtitles) for a 320x240 picture: 160x20 boxes
+/// at (80, 200), each with its start and end in ms and its colour (Y Cr Cb).
+/// A box ends with an empty presentation, unless the next starts there.
+fn pgs(boxes: &[(u32, u32, [u8; 3])]) -> Vec<u8> {
+    fn segment(out: &mut Vec<u8>, ms: u32, kind: u8, body: &[u8]) {
+        out.extend(b"PG");
+        out.extend((ms * 90).to_be_bytes());
+        out.extend([0; 4]);
+        out.push(kind);
+        out.extend((body.len() as u16).to_be_bytes());
+        out.extend(body);
+    }
+    let composition = |ms: u32, objects: &[u8]| {
+        let mut b = vec![1, 64, 0, 240, 0x10];
+        b.extend((ms as u16).to_be_bytes());
+        b.extend([0x80, 0, 0, (objects.len() / 8) as u8]);
+        b.extend(objects);
+        b
+    };
+    const WINDOW: [u8; 10] = [1, 0, 0, 80, 0, 200, 0, 160, 0, 20];
+    let mut out = Vec::new();
+    // The stream starts with the clip.
+    segment(&mut out, 0, 0x16, &composition(0, &[]));
+    segment(&mut out, 0, 0x80, &[]);
+    for (i, &(start, end, [y, cr, cb])) in boxes.iter().enumerate() {
+        let object = [0, 0, 0, 0, 0, 80, 0, 200];
+        segment(&mut out, start, 0x16, &composition(start, &object));
+        segment(&mut out, start, 0x17, &WINDOW);
+        segment(&mut out, start, 0x14, &[0, 0, 1, y, cr, cb, 255]);
+        // 20 lines, each a run of 160 pixels of colour 1.
+        let lines = [0, 0xC0, 160, 1, 0, 0].repeat(20);
+        let mut data = vec![0, 0, 0, 0xC0, 0, 0, lines.len() as u8 + 4, 0, 160, 0, 20];
+        data.extend(lines);
+        segment(&mut out, start, 0x15, &data);
+        segment(&mut out, start, 0x80, &[]);
+        if boxes.get(i + 1).is_none_or(|n| n.0 != end) {
+            segment(&mut out, end, 0x16, &composition(end, &[]));
+            segment(&mut out, end, 0x17, &WINDOW);
+            segment(&mut out, end, 0x80, &[]);
+        }
+    }
+    out
+}
+
+/// Picture subtitles show from their start to their end, each with its own
+/// picture, though they are in the same place: after a moment without any,
+/// one right after the other, and after a seek.
+#[test]
+fn picture_subtitles_show_at_their_time() {
+    let dir = std::env::temp_dir().join(format!("matte-av-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sup = dir.join("layer.sup");
+    let boxes = [
+        (500, 1000, [81, 240, 90]),
+        (2000, 2500, [41, 110, 240]),
+        (2500, 3000, [145, 34, 54]),
+    ];
+    std::fs::write(&sup, pgs(&boxes)).unwrap();
+    let Some(path) = clip(
+        "pgs.mkv",
+        &["color=black:size=320x240:rate=25:duration=4"],
+        &["-i", sup.to_str().unwrap(), "-c:v", "ffv1", "-c:s", "copy"],
+    ) else {
+        return;
+    };
+    let mut m = Media::open(path.to_str().unwrap(), false).unwrap();
+    let id = m.tracks().iter().find(|t| t.bitmap).unwrap().id;
+    m.select_subtitle(Some(id)).unwrap();
+    let (w, h) = (640usize, 480usize);
+    m.set_video_output(w as u32, h as u32);
+    let shown = |m: &mut Media, from: i64| {
+        m.seek(from).unwrap();
+        let mut shown: Vec<(i64, i64, char)> = Vec::new();
+        loop {
+            match m.next_frame().unwrap() {
+                Frame::Video(Some(p)) if p >= from => {
+                    let sig = m.subtitle_sig();
+                    if sig == 0 {
+                        continue;
+                    }
+                    let mut layer = vec![0u8; w * h * 4];
+                    assert_eq!(m.draw_subtitles(&mut layer, w * 4), Some((400, 440)));
+                    let colour = match &layer[(420 * w + 320) * 4..][..3] {
+                        [b, g, r] if r > b && r > g => 'r',
+                        [b, g, _] if b > g => 'b',
+                        _ => 'g',
+                    };
+                    match shown.last_mut() {
+                        Some((_, end, c)) if *c == colour => *end = p,
+                        _ => shown.push((p, p, colour)),
+                    }
+                }
+                Frame::End => return shown,
+                _ => {}
+            }
+        }
+    };
+    let all = [
+        (520_000, 960_000, 'r'),
+        (2_000_000, 2_480_000, 'b'),
+        (2_520_000, 2_960_000, 'g'),
+    ];
+    assert_eq!(shown(&mut m, 0), all);
+    assert_eq!(shown(&mut m, 1_500_000), all[1..]);
+}
+
 /// The subtitle layer at 1 s (its BGRA bytes, premultiplied) and the
 /// rows drawn, for the file `sub` in `style`.
 fn styled_layer(sub: &std::path::Path, style: SubtitleStyle) -> Option<(Vec<u8>, u32, u32)> {
