@@ -83,12 +83,7 @@ impl Store {
         if self.policy.reserved_ids.iter().any(|r| r == id) {
             return Err(Error::State(format!("{id} is a system app's id")));
         }
-        if am::Arch::this() != Some(m.arch) {
-            return Err(Error::State(format!(
-                "{id} is built for {:?}, not this box",
-                m.arch
-            )));
-        }
+        head::check_arch(m)?;
         if let Some(rec) = self.db.apps.get(id) {
             if rec.installer() != installer {
                 return Err(Error::Owner(id.to_string(), rec.installer().to_string()));

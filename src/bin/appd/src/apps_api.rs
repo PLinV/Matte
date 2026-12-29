@@ -29,6 +29,7 @@ fn translate(f: Fault) -> Fault {
         .to_string();
     match f.error.as_str() {
         a::ERROR_NOT_VERIFIED => fault(ERROR_NOT_VERIFIED, "reason", &reason),
+        a::ERROR_NOT_FOR_THIS_BOX => fault(ERROR_NOT_FOR_THIS_BOX, "reason", &reason),
         a::ERROR_NO_SUCH_APP | a::ERROR_RUNNING | a::ERROR_INSTALL_FAILED | a::ERROR_UNSUPPORTED => {
             if let Some(id) = f.parameters.get("id").and_then(|v| v.as_str()) {
                 if f.error == a::ERROR_NO_SUCH_APP {

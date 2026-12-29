@@ -57,6 +57,7 @@ fn apps_matches_its_idl() {
         ERROR_NOT_YOURS,
         ERROR_NOT_PINNED,
         ERROR_NOT_VERIFIED,
+        ERROR_NOT_FOR_THIS_BOX,
         ERROR_FAILED,
     ] {
         check_error(&i, e);

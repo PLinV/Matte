@@ -34,7 +34,8 @@ type Job (
 )
 
 # What an artifact is, its signature checked with the caller's keys,
-# without its payload. manifest is the config blob (JSON).
+# without its payload. manifest is the config blob (JSON). NotForThisBox when
+# it is published for other architectures only.
 method Inspect(reference: string) -> (manifest: string, digest: string, payload_size: int)
 
 # Install or update from a reference pinned by digest
@@ -64,4 +65,6 @@ error NoSuchApp (id: string)
 error NotYours (id: string)
 error NotPinned (reference: string)
 error NotVerified (reason: string)
+# Not published for this box: another architecture.
+error NotForThisBox (reason: string)
 error Failed (reason: string)

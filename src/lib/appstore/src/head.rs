@@ -217,6 +217,17 @@ pub fn fetch(
     Err(Error::Trust(last))
 }
 
+/// Refuse an app built for another architecture than this box's.
+pub fn check_arch(m: &am::Manifest) -> Result<(), Error> {
+    if am::Arch::this() == Some(m.arch) {
+        return Ok(());
+    }
+    Err(Error::Arch(format!(
+        "{} is built for {:?}, not this box",
+        m.id, m.arch
+    )))
+}
+
 /// Check a stored head again, offline (at launch, decision 0036): the
 /// signature with today's keys, the config blob against the manifest.
 pub fn recheck(

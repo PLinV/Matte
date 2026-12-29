@@ -25,7 +25,7 @@ type Inspected (
 )
 
 # What the artifact is and whether its signature verifies, without its
-# payload.
+# payload. NotForThisBox when it is for other architectures only.
 method Inspect(reference: string) -> (app: Inspected)
 
 # Install or update from an OCI reference, for the system (matte-appctl):
@@ -97,6 +97,8 @@ method Authorization(url: string) -> (header: ?string)
 
 error NoSuchApp (id: string)
 error NotVerified (reason: string)
+# Not published for this box: another architecture.
+error NotForThisBox (reason: string)
 error InstallFailed (reason: string)
 error Running (id: string)
 error NotRunning (id: string)

@@ -142,6 +142,7 @@ fn appd_matches_its_idl() {
     for e in [
         ERROR_NO_SUCH_APP,
         ERROR_NOT_VERIFIED,
+        ERROR_NOT_FOR_THIS_BOX,
         ERROR_INSTALL_FAILED,
         ERROR_RUNNING,
         ERROR_NOT_RUNNING,

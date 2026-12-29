@@ -183,7 +183,7 @@ fn an_index_gives_this_box_its_manifest() {
 }
 
 #[test]
-fn an_index_without_this_box_is_not_found() {
+fn an_index_without_this_box_is_for_others() {
     let dir = tempdir("index-other");
     layout_with_index(&dir, &[("riscv64", "riscv64")]);
     let reg = TestRegistry::start(&dir, true);
@@ -192,7 +192,7 @@ fn an_index_without_this_box_is_not_found() {
         std::slice::from_ref(&reg.host),
     )
     .unwrap();
-    assert!(matches!(src.manifest(), Err(Error::NotFound(_))));
+    assert!(matches!(src.manifest(), Err(Error::OtherBox(_))));
 }
 
 /// A system image index (decision 0054): one manifest per board, three of
@@ -245,7 +245,7 @@ fn an_index_gives_this_board_its_manifest() {
     }
     let mut src = open(&reference, std::slice::from_ref(&reg.host)).unwrap();
     src.set_board("rpi4");
-    assert!(matches!(src.manifest(), Err(Error::NotFound(_))));
+    assert!(matches!(src.manifest(), Err(Error::OtherBox(_))));
     let mut tags = src.tags().unwrap();
     tags.sort();
     assert_eq!(tags, ["0.2.0", "0.3.0-nightly.20261213"]);

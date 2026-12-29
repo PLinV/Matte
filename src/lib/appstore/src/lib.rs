@@ -23,6 +23,8 @@ pub enum Error {
     Io(String),
     /// Refused by the state of the box (already installed, running...).
     State(String),
+    /// Built for another architecture.
+    Arch(String),
     /// (app, its installer): another app installed it (decision 0060).
     Owner(String, String),
 }
@@ -36,7 +38,7 @@ impl fmt::Display for Error {
             Error::Trust(e) => write!(f, "{e}"),
             Error::Payload(e) => write!(f, "the payload is wrong: {e}"),
             Error::Io(e) => write!(f, "{e}"),
-            Error::State(e) => write!(f, "{e}"),
+            Error::State(e) | Error::Arch(e) => write!(f, "{e}"),
             Error::Owner(id, by) => write!(f, "{id} was installed by {by}"),
         }
     }

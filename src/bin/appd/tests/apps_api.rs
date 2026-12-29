@@ -58,6 +58,39 @@ fn system_app(dir: &Path, id: &str) {
     .unwrap();
 }
 
+/// appd with everything under `dir`, once it serves its system apps, and
+/// its runtime folder.
+fn daemon(dir: &Path, mkfs: &Path, registry: &str) -> (Daemon, PathBuf) {
+    let run = dir.join("run");
+    let admin = dir.join("appd.varlink");
+    let d = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_matte-appd"))
+            .args(["--unprivileged", "--root"])
+            .arg(dir.join("root"))
+            .arg("--run")
+            .arg(&run)
+            .arg("--socket")
+            .arg(&admin)
+            .arg("--service-dir")
+            .arg(dir.join("services"))
+            .arg("--system-apps")
+            .arg(dir.join("sys"))
+            .arg("--mkfs")
+            .arg(mkfs)
+            .args(["--insecure", registry])
+            .spawn()
+            .unwrap(),
+    );
+    let ready = |id: &str| run.join("system").join(id).join("apps.sock").exists();
+    for _ in 0..100 {
+        if admin.exists() && ready(STORE) && ready(OTHER) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (d, run)
+}
+
 #[test]
 fn a_store_installs_and_uninstalls_through_the_system() {
     let Some(mkfs) = mkfs() else {
@@ -90,34 +123,10 @@ fn a_store_installs_and_uninstalls_through_the_system() {
     let reg = TestRegistry::start(&layout, true);
     let repository = format!("{}/example/player", reg.host);
 
+    let (_d, run) = daemon(&dir, &mkfs, &reg.host);
     let admin = dir.join("appd.varlink");
-    let run = dir.join("run");
-    let _d = Daemon(
-        Command::new(env!("CARGO_BIN_EXE_matte-appd"))
-            .args(["--unprivileged", "--root"])
-            .arg(dir.join("root"))
-            .arg("--run")
-            .arg(&run)
-            .arg("--socket")
-            .arg(&admin)
-            .arg("--service-dir")
-            .arg(dir.join("services"))
-            .arg("--system-apps")
-            .arg(dir.join("sys"))
-            .arg("--mkfs")
-            .arg(&mkfs)
-            .args(["--insecure", &reg.host])
-            .spawn()
-            .unwrap(),
-    );
     let store = run.join("system").join(STORE).join("apps.sock");
     let other = run.join("system").join(OTHER).join("apps.sock");
-    for _ in 0..100 {
-        if admin.exists() && other.exists() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 
     // Home's view of every job.
     let mut home = Connection::connect(&admin).unwrap();
@@ -213,4 +222,69 @@ fn a_store_installs_and_uninstalls_through_the_system() {
     assert!(mine(&store).is_empty());
     let e = call::<Empty>(&store, UNINSTALL, id).unwrap_err();
     assert_eq!(remote(e), ERROR_NO_SUCH_APP);
+}
+
+/// An app published for other architectures only, as one artifact or as an
+/// index without this box's: a store learns it before it offers to install.
+#[test]
+fn an_app_for_other_boxes_is_said_so_before_installing() {
+    let dir = std::env::temp_dir().join(format!("matte-appd-arch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    system_app(&dir, STORE);
+    system_app(&dir, OTHER);
+    let (arch, platform) = match std::env::consts::ARCH {
+        "x86_64" => ("aarch64", "arm64"),
+        _ => ("x86_64", "amd64"),
+    };
+    let key = KeyPair::generate();
+    let layout = dir.join("oci");
+    let manifest = format!(
+        r##"{{"schemaVersion":1,"id":"{ID}","version":"1.0.0","name":"Player","entrypoint":["/app/bin/player"],
+        "arch":"{arch}","min_api":{{"ui":1}},"limits":{{"memory_mib":64,"pids":16}},"color":"#204060"}}"##
+    );
+    let digest = pack::artifact(
+        &layout,
+        "1.0.0",
+        manifest.as_bytes(),
+        b"payload",
+        "r",
+        Signature::Referrer(&key),
+    )
+    .unwrap();
+    let index = serde_json::to_vec(&serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": matte_oci::OCI_INDEX,
+        "manifests": [{
+            "mediaType": matte_oci::OCI_MANIFEST,
+            "digest": digest,
+            "size": 1,
+            "platform": {"architecture": platform, "os": "linux"},
+        }],
+    }))
+    .unwrap();
+    matte_oci::Layout::create(&layout, "2.0.0")
+        .unwrap()
+        .put_manifest(&index, Some("2.0.0"))
+        .unwrap();
+    let reg = TestRegistry::start(&layout, true);
+    let repository = format!("{}/example/player", reg.host);
+    let (_d, run) = daemon(&dir, Path::new("mkfs.erofs"), &reg.host);
+    let store = run.join("system").join(STORE).join("apps.sock");
+    call::<Empty>(
+        &store,
+        SET_REPOSITORY_KEYS,
+        SetRepositoryKeys {
+            repository: "official".into(),
+            text: format!(
+                "format = 2\nname = \"t\"\n[[apps]]\nid = \"{ID}\"\noci = \"{repository}\"\nkeys = [{{ id = \"k\", pem = \"\"\"\n{}\"\"\" }}]\n",
+                key.public_pem()
+            ),
+        },
+    )
+    .unwrap();
+    for tag in ["1.0.0", "2.0.0"] {
+        let reference = format!("{repository}:{tag}");
+        let e = call::<InspectReply>(&store, INSPECT, Reference { reference }).unwrap_err();
+        assert_eq!(remote(e), ERROR_NOT_FOR_THIS_BOX, "{tag}");
+    }
 }

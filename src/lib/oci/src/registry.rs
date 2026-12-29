@@ -153,7 +153,7 @@ pub fn for_this_box(bytes: &[u8], arch: &str, board: Option<&str>) -> Result<Opt
         .filter(|d| valid_digest(d))
         .map(|d| Some(d.to_string()))
         .ok_or_else(|| {
-            Error::NotFound(match board {
+            Error::OtherBox(match board {
                 Some(b) => format!("no manifest for this box ({b}, {platform}) in the index"),
                 None => format!("no manifest for this box ({platform}) in the index"),
             })

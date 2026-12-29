@@ -15,6 +15,7 @@ pub const ERROR_NO_SUCH_APP: &str = "dev.mattetv.apps.v1.NoSuchApp";
 pub const ERROR_NOT_YOURS: &str = "dev.mattetv.apps.v1.NotYours";
 pub const ERROR_NOT_PINNED: &str = "dev.mattetv.apps.v1.NotPinned";
 pub const ERROR_NOT_VERIFIED: &str = "dev.mattetv.apps.v1.NotVerified";
+pub const ERROR_NOT_FOR_THIS_BOX: &str = "dev.mattetv.apps.v1.NotForThisBox";
 pub const ERROR_FAILED: &str = "dev.mattetv.apps.v1.Failed";
 
 /// Where a sandboxed app finds the socket, inside its container.

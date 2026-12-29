@@ -133,7 +133,7 @@ updates or uninstalls it.
 | Method | |
 |---|---|
 | `SetRepositoryKeys(repository, text)` | Your repository's file (`matte-repo.toml`, format 2): the keys of its apps ([decision 0036](../../decisions/0036-app-signatures.md)). Your installs are checked with these only, at install and at every launch. Hand it over again after each refresh. |
-| `Inspect(reference)` | `manifest` (the config blob, JSON), `digest`, `payload_size` of an artifact, a tag or a digest, signature checked, payload not downloaded. |
+| `Inspect(reference)` | `manifest` (the config blob, JSON), `digest`, `payload_size` of an artifact, a tag or a digest, signature checked, payload not downloaded. `NotForThisBox` when it is published for other architectures only: say so before offering to install. |
 | `Install(reference)` | `registry/repository@sha256:…`: a digest, not a tag. Queued; the reply is the job's number. An app you installed already is updated, its data kept. Another store's app is refused (in the job). |
 | `Jobs()` (more) | Your jobs, all first, then each change: `queued`, `downloading` (`downloaded` of `total` bytes), `installing`, `done`, `failed` with `error`. Ended jobs stay listed an hour. |
 | `Uninstall(id)` | An app you installed, with its data. `NotYours` for another's. |

@@ -22,7 +22,7 @@ goes.
 |---|---|
 | `Install(reference)` → `job` | Queue an install of `registry/repository@sha256:…`. An app this caller installed already is updated, its data kept: there is no separate update. |
 | `Uninstall(id)` | An app this caller installed, with its data; stopped first if it runs. |
-| `Inspect(reference)` | The manifest and digest of an artifact (a tag too), its signature checked with the caller's keys, payload not downloaded: what a store shows before installing. |
+| `Inspect(reference)` | The manifest and digest of an artifact (a tag too), its signature checked with the caller's keys, payload not downloaded: what a store shows before installing. `NotForThisBox` when the app is for other architectures only, so a store says so before the viewer presses Install. |
 | `List()` | The sandboxed apps installed, `mine` when the caller installed them. |
 | `Jobs()` | The caller's jobs, with `more` each change. |
 | `SetRepositoryKeys(repository, text)` | A repository's file: the keys of its apps (decision 0036), for this caller's installs. |

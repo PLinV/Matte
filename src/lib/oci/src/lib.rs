@@ -37,6 +37,8 @@ pub enum Error {
     Reference(String),
     /// Not there (404, or not in the layout).
     NotFound(String),
+    /// There, but only for other boxes (another architecture or board).
+    OtherBox(String),
     /// Bytes that aren't the digest or size they should be.
     Digest(String),
     TooLarge(String),
@@ -49,6 +51,7 @@ impl fmt::Display for Error {
         match self {
             Error::Reference(e) => write!(f, "bad reference: {e}"),
             Error::NotFound(e) => write!(f, "not found: {e}"),
+            Error::OtherBox(e) => write!(f, "{e}"),
             Error::Digest(e) => write!(f, "content doesn't match its digest: {e}"),
             Error::TooLarge(e) => write!(f, "too large: {e}"),
             Error::Io(e) => write!(f, "{e}"),

@@ -48,6 +48,9 @@ pub fn store_fault(e: matte_appstore::Error) -> Fault {
     use matte_appstore::Error as E;
     match e {
         E::Trust(t) => fault(ERROR_NOT_VERIFIED, "reason", &t.to_string()),
+        E::Arch(_) | E::Oci(matte_oci::Error::OtherBox(_)) => {
+            fault(ERROR_NOT_FOR_THIS_BOX, "reason", &e.to_string())
+        }
         e => fault(ERROR_INSTALL_FAILED, "reason", &e.to_string()),
     }
 }
@@ -150,6 +153,7 @@ impl Appd {
         let mut src = self.open_source(reference)?;
         let keys = self.keys_for_install(installer, reference);
         let h = matte_appstore::head::fetch(src.as_mut(), &keys).map_err(store_fault)?;
+        matte_appstore::head::check_arch(&h.manifest).map_err(store_fault)?;
         Ok(InspectReply {
             app: Inspected {
                 manifest: h.manifest.to_json(),

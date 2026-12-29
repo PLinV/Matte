@@ -28,6 +28,7 @@ pub const JOBS: &str = "dev.mattetv.appd.v1.Jobs";
 
 pub const ERROR_NO_SUCH_APP: &str = "dev.mattetv.appd.v1.NoSuchApp";
 pub const ERROR_NOT_VERIFIED: &str = "dev.mattetv.appd.v1.NotVerified";
+pub const ERROR_NOT_FOR_THIS_BOX: &str = "dev.mattetv.appd.v1.NotForThisBox";
 pub const ERROR_INSTALL_FAILED: &str = "dev.mattetv.appd.v1.InstallFailed";
 pub const ERROR_RUNNING: &str = "dev.mattetv.appd.v1.Running";
 pub const ERROR_NOT_RUNNING: &str = "dev.mattetv.appd.v1.NotRunning";
