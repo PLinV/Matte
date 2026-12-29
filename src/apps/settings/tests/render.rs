@@ -32,13 +32,19 @@ fn render_with(name: &str, script: &str, env: &[(&str, &Path)]) -> PathBuf {
 }
 
 fn pixel(png_path: &Path, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * 1920 + x) * 3) as usize;
+    let buf = pixels(png_path);
+    [buf[i], buf[i + 1], buf[i + 2]]
+}
+
+/// The picture's pixels, row by row.
+fn pixels(png_path: &Path) -> Vec<u8> {
     let decoder = png::Decoder::new(std::fs::File::open(png_path).unwrap());
     let mut reader = decoder.read_info().unwrap();
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!((info.width, info.height), (1920, 1080));
-    let i = ((y * info.width + x) * 3) as usize;
-    [buf[i], buf[i + 1], buf[i + 2]]
+    buf
 }
 
 #[test]
@@ -51,6 +57,27 @@ fn settings_focused_row_is_white() {
     assert_eq!(pixel(&p, 1450, 437), [0xFF, 0xFF, 0xFF]);
     // Idle rows keep surface-2.
     assert_eq!(pixel(&p, 1200, 288), [0x21, 0x1F, 0x1D]);
+}
+
+#[test]
+fn an_uninstalled_apps_page_goes_back_to_the_list() {
+    // System > Apps > Movies, the first one.
+    let page = "tv apps-demo left down down down down down down right \
+                down down down down ok ok";
+    let same = |a: &Path, b: &Path| std::fs::read(a).unwrap() == std::fs::read(b).unwrap();
+    let open = render("app-page", page);
+    let list = render("app-back", &format!("{page} back"));
+    let gone = render(
+        "app-uninstalled",
+        &format!("{page} uninstalled-demo:org.example.movies wait:400"),
+    );
+    assert!(!same(&open, &list), "the app's page was open");
+    assert!(same(&gone, &list), "back on the list, as Back would");
+    // Another app's page stays open. Down to its Storage rows: the sizes are
+    // measured on a thread, and may come after the picture.
+    let above_storage = |p: &Path| pixels(p)[..780 * 1920 * 3].to_vec();
+    let other = render("app-other", &format!("{page} uninstalled-demo:other wait:400"));
+    assert!(above_storage(&other) == above_storage(&open));
 }
 
 #[test]

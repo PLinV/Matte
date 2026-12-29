@@ -260,6 +260,7 @@ impl Settings {
                 later(move |s| match r {
                     Ok(_) => {
                         log::info!("apps: {id} uninstalled");
+                        s.app_uninstalled(&id);
                         s.flash(tr!("{} is uninstalled", name), 0);
                     }
                     Err(e) => {
@@ -274,6 +275,18 @@ impl Settings {
         if let Err(e) = spawned {
             log::warn!("apps: {e}");
         }
+    }
+
+    /// `id` is gone: its page closes, back to the list it was opened from
+    /// (Apps or Storage), unless the user already left it.
+    pub(super) fn app_uninstalled(&mut self, id: &str) {
+        if self.app_sub_page().as_deref() != Some(id) {
+            return;
+        }
+        self.keep_focus(|s| {
+            s.nav.close_sub_page();
+            s.page_closed();
+        });
     }
 
     /// Empty the open app's `store` on a thread, then say so and measure it

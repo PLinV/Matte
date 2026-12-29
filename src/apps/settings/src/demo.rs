@@ -12,6 +12,9 @@ pub fn step(s: &mut Settings, step: &str) -> bool {
         s.display = Some(Rc::new(fake_tv(step)));
     } else if step == "apps-demo" {
         apps_demo(s);
+    } else if let Some(id) = step.strip_prefix("uninstalled-demo:") {
+        // appd uninstalled it; the shell's news of it comes after.
+        s.app_uninstalled(id);
     } else if step == "audio-demo" {
         audio_demo(s);
     } else if step == "bt-demo" {
