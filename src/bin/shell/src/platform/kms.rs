@@ -41,8 +41,31 @@ const FPS_SAMPLE: Duration = Duration::from_secs(1);
 struct UiFps {
     since: Instant,
     frames: u32,
-    displayed: i32,
+    /// The time the frames took together, and the longest.
+    total: Duration,
+    worst: Duration,
+    displayed: Option<UiRate>,
     label_redraw: bool,
+}
+
+/// What the overlay shows of the last second: the frames drawn, and how
+/// long one took on average and at worst, from the start of its drawing
+/// until it was on screen (the wait for the refresh included), in tenths of
+/// a millisecond. None: no frame was drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UiRate {
+    fps: i32,
+    took: Option<(u32, u32)>,
+}
+
+impl UiRate {
+    /// "16.4 ms (max 33.1)", or nothing.
+    fn time_label(self) -> String {
+        let ms = |t: u32| f64::from(t) / 10.0;
+        self.took
+            .map(|(avg, worst)| format!("{:.1} ms (max {:.1})", ms(avg), ms(worst)))
+            .unwrap_or_default()
+    }
 }
 
 impl UiFps {
@@ -50,32 +73,49 @@ impl UiFps {
         Self {
             since: now,
             frames: 0,
-            displayed: -1,
+            total: Duration::ZERO,
+            worst: Duration::ZERO,
+            displayed: None,
             label_redraw: false,
         }
     }
 
-    fn update(&mut self, now: Instant, drew_ui: bool) -> Option<i32> {
-        if drew_ui && !std::mem::take(&mut self.label_redraw) {
-            self.frames += 1;
+    /// `drew`: how long the UI's frame took, if one was drawn. What to show,
+    /// when it changed.
+    fn update(&mut self, now: Instant, drew: Option<Duration>) -> Option<UiRate> {
+        if let Some(took) = drew {
+            if !std::mem::take(&mut self.label_redraw) {
+                self.frames += 1;
+                self.total += took;
+                self.worst = self.worst.max(took);
+            }
         }
         let elapsed = now.duration_since(self.since);
-        let fps = if elapsed >= FPS_SAMPLE {
+        let rate = if elapsed >= FPS_SAMPLE {
             self.since = now;
-            (f64::from(std::mem::take(&mut self.frames)) / elapsed.as_secs_f64()).round() as i32
-        } else if self.displayed < 0 {
-            0
+            let frames = std::mem::take(&mut self.frames);
+            let (total, worst) = (
+                std::mem::take(&mut self.total),
+                std::mem::take(&mut self.worst),
+            );
+            let tenths = |d: Duration| (d.as_secs_f64() * 10_000.0).round() as u32;
+            UiRate {
+                fps: (f64::from(frames) / elapsed.as_secs_f64()).round() as i32,
+                took: (frames > 0).then(|| (tenths(total / frames), tenths(worst))),
+            }
+        } else if self.displayed.is_none() {
+            UiRate { fps: 0, took: None }
         } else {
             return None;
         };
-        if self.displayed == fps {
+        if self.displayed == Some(rate) {
             return None;
         }
-        self.displayed = fps;
+        self.displayed = Some(rate);
         // Updating the label requests a redraw of its own. Discount one draw
         // so the counter can settle at zero when nothing else is changing.
         self.label_redraw = true;
-        Some(fps)
+        Some(rate)
     }
 }
 
@@ -204,6 +244,7 @@ impl Platform for Kms {
             let resized = self.follow_size();
 
             let playing_video = self.video.borrow().is_some();
+            let drawing = Instant::now();
             let drew_ui = if let (Ui::Gpu(g), false) = (&self.ui, self.blanked.get()) {
                 self.gpu_frame(g, resized, &mut scanned_out)
             } else if playing_video && !self.blanked.get() {
@@ -214,6 +255,7 @@ impl Platform for Kms {
                 false
             };
 
+            let took = drew_ui.then(|| drawing.elapsed());
             if drew_ui {
                 // On screen (presenting waits for the flip): sandboxed apps
                 // may draw their next frame, apps drawing with the GPU get
@@ -225,12 +267,13 @@ impl Platform for Kms {
             let fps_update = if show_ui_fps {
                 ui_fps
                     .as_mut()
-                    .and_then(|fps| fps.update(Instant::now(), drew_ui))
+                    .and_then(|fps| fps.update(Instant::now(), took))
+                    .map(|r| (r.fps, r.time_label()))
             } else {
-                ui_fps.take().map(|_| -1)
+                ui_fps.take().map(|_| (-1, String::new()))
             };
-            if let Some(fps) = fps_update {
-                with_shell(|s| s.set_ui_fps(fps));
+            if let Some((fps, time)) = &fps_update {
+                with_shell(|s| s.set_ui_fps(*fps, time));
             }
 
             let timeout = self.timeout(playing_video, fps_update.is_some(), ui_fps.as_ref());
@@ -625,19 +668,26 @@ mod tests {
     fn fps_counter_settles_at_zero_when_only_its_label_redraws() {
         let start = Instant::now();
         let mut fps = UiFps::new(start);
-        assert_eq!(fps.update(start, false), Some(0));
-        assert_eq!(fps.update(start + Duration::from_millis(10), true), None);
+        let took = Some(Duration::from_millis(10));
+        let idle = UiRate { fps: 0, took: None };
+        assert_eq!(fps.update(start, None), Some(idle));
+        // The label's own.
+        assert_eq!(fps.update(start + Duration::from_millis(10), took), None);
         for n in 1..=25 {
+            let took = Duration::from_millis(if n == 7 { 35 } else { 10 });
             assert_eq!(
-                fps.update(start + Duration::from_millis(n * 30), true),
+                fps.update(start + Duration::from_millis(n * 30), Some(took)),
                 None
             );
         }
         let report = start + Duration::from_millis(1250);
-        assert_eq!(fps.update(report, false), Some(20));
-        assert_eq!(fps.update(report, true), None);
-        assert_eq!(fps.update(report + FPS_SAMPLE, false), Some(0));
-        assert_eq!(fps.update(report + FPS_SAMPLE, true), None);
-        assert_eq!(fps.update(report + 2 * FPS_SAMPLE, false), None);
+        let rate = fps.update(report, None).unwrap();
+        assert_eq!((rate.fps, rate.took), (20, Some((110, 350))));
+        assert_eq!(rate.time_label(), "11.0 ms (max 35.0)");
+        assert_eq!(fps.update(report, took), None);
+        assert_eq!(fps.update(report + FPS_SAMPLE, None), Some(idle));
+        assert_eq!(idle.time_label(), "");
+        assert_eq!(fps.update(report + FPS_SAMPLE, took), None);
+        assert_eq!(fps.update(report + 2 * FPS_SAMPLE, None), None);
     }
 }

@@ -1,5 +1,6 @@
 //! The system stats overlay (Settings > System > Developer > Show system stats):
-//! CPU use, memory, load and temperature, in a corner of the screen.
+//! CPU use, memory, load and temperature, the size the UI is drawn at and
+//! the signal the TV gets, in a corner of the screen.
 //!
 //! No event says these changed, so they are read once a second, and only
 //! while the overlay is on and the screen awake (decision 0020).
@@ -36,7 +37,10 @@ impl Shell {
             return;
         }
         self.stats.next_at = Some(now + EVERY);
-        let lines = read(&mut self.stats.cpu);
+        let mut lines = read(&mut self.stats.cpu);
+        if let Some(d) = self.display() {
+            lines.extend(resolutions(d.mode, d.ui_size));
+        }
         if let Some(ui) = self.ui.upgrade() {
             let labels: Vec<&str> = lines.iter().map(|l| l.0).collect();
             let values: Vec<&str> = lines.iter().map(|l| l.1.as_str()).collect();
@@ -81,6 +85,19 @@ fn read(prev_cpu: &mut Option<(u64, u64)>) -> Vec<(&'static str, String)> {
         lines.push(("Temp", format!("{c} °C")));
     }
     lines
+}
+
+/// The size the UI is drawn at (None: the CPU draws it, at the signal's),
+/// and the signal the TV gets.
+fn resolutions(signal: Mode, ui: Option<(u32, u32)>) -> [(&'static str, String); 2] {
+    let size = |(w, h): (u32, u32)| format!("{w} × {h}");
+    [
+        ("UI", size(ui.unwrap_or(signal.size()))),
+        (
+            "Signal",
+            format!("{}, {}", size(signal.size()), signal.rate_label()),
+        ),
+    ]
 }
 
 /// The CPU's busy and total time (all CPUs, in clock ticks) from
@@ -142,6 +159,15 @@ mod tests {
         let stat = "cpu  100 5 50 800 40 3 2 0 0 0\ncpu0 50 2 25 400 20 1 1 0 0 0\n";
         assert_eq!(cpu_times(stat), Some((160, 1000)));
         assert_eq!(cpu_times("intr 1 2 3\n"), None);
+    }
+
+    #[test]
+    fn the_ui_and_the_signal_have_their_own_size() {
+        let uhd = Mode::new(3840, 2160, 60.0);
+        let [ui, signal] = resolutions(uhd, Some((1920, 1080)));
+        assert_eq!(ui, ("UI", "1920 × 1080".into()));
+        assert_eq!(signal, ("Signal", "3840 × 2160, 60 Hz".into()));
+        assert_eq!(resolutions(uhd, None)[0].1, "3840 × 2160");
     }
 
     #[test]

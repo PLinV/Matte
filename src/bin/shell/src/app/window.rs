@@ -162,9 +162,11 @@ impl Shell {
         }
     }
 
-    pub fn set_ui_fps(&self, fps: i32) {
+    /// The UI's frames a second (below 0: not shown) and their time.
+    pub fn set_ui_fps(&self, fps: i32, time: &str) {
         if let Some(ui) = self.ui.upgrade() {
             ui.set_ui_fps(fps);
+            ui.set_ui_frame_time(time.into());
         }
     }
 

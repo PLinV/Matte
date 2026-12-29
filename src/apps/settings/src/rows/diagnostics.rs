@@ -38,11 +38,11 @@ impl Settings {
         let r = rows.push(RowId::ShowUiFps, tr!("Show UI frame rate"), "");
         r.kind = kind::SWITCH;
         r.on = s.show_ui_fps;
-        r.description = tr!("Frames per second, on screen.").into();
+        r.description = tr!("Frames per second and how long they take, on screen.").into();
         let r = rows.push(RowId::ShowSystemStats, tr!("Show system stats"), "");
         r.kind = kind::SWITCH;
         r.on = s.show_system_stats;
-        r.description = "CPU, memory, load, temperature.".into();
+        r.description = tr!("CPU, memory, load, temperature, resolutions.").into();
         let r = rows.push(RowId::ShowErrorDetails, tr!("Show error details"), "");
         r.kind = kind::SWITCH;
         r.on = s.show_error_details;

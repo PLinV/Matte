@@ -2511,12 +2511,16 @@ msgid "Show UI frame rate"
 msgstr "Bildrate der Oberfläche anzeigen"
 
 #: src/apps/settings/src/rows/diagnostics.rs
-msgid "Frames per second, on screen."
-msgstr "Bilder pro Sekunde, auf dem Bildschirm."
+msgid "Frames per second and how long they take, on screen."
+msgstr "Bilder pro Sekunde und wie lange sie dauern, auf dem Bildschirm."
 
 #: src/apps/settings/src/rows/diagnostics.rs
 msgid "Show system stats"
 msgstr "Systemstatistik anzeigen"
+
+#: src/apps/settings/src/rows/diagnostics.rs
+msgid "CPU, memory, load, temperature, resolutions."
+msgstr "CPU, Speicher, Last, Temperatur, Auflösungen."
 
 #: src/apps/settings/src/rows/diagnostics.rs
 msgid "Show error details"

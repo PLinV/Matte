@@ -67,6 +67,8 @@ export component AppWindow inherits Window {
     in property <[DialogOption]> dialog-options;
     in property <bool> reduce-motion;
     in property <int> ui-fps: -1;
+    // Their average and longest time, beside it; empty: none was drawn.
+    in property <string> ui-frame-time;
     // The system stats overlay (Settings > Diagnostics): its labels and
     // values, one per line, or "".
     in property <string> sys-stats-labels;
@@ -658,17 +660,28 @@ export component AppWindow inherits Window {
         if root.ui-fps >= 0: Rectangle {
             x: 24px;
             y: 24px;
-            width: 140px;
+            width: max(140px, fps-row.preferred-width);
             height: 40px;
             border-radius: 8px;
             background: #000000D9;
-            Text {
-                text: root.ui-fps + @tr(" UI FPS");
-                color: Theme.text;
-                font-size: 20px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            fps-row := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+                Text {
+                    text: root.ui-fps + @tr(" UI FPS");
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if root.ui-frame-time != "": Text {
+                    text: root.ui-frame-time;
+                    color: Theme.text-2;
+                    font-size: 20px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
         }
 
