@@ -48,10 +48,7 @@ fn pixel_frames_may_be_ycbcr_with_subtitles_as_a_layer() {
         dst: (0, 1, 8, 2),
         encoding: Encoding::Bt2020,
         full_range: false,
-        subtitles: Some(SubtitleLayer {
-            buffer: b,
-            rows: (1, 3),
-        }),
+        subtitles: Some(w.subtitles_drawn(b, (1, 3))),
         hdr: (1, 2, 1000),
     };
     w.publish_yuv(i, &f, 0, 0);
@@ -207,11 +204,9 @@ fn subtitle_buffers_are_only_drawn_into_while_no_frame_names_them() {
     // Four buffers for three frames: one is always free.
     let b = w.free_subtitle_buffer(None).unwrap();
     w.subtitle_buffer_mut(b as usize)[64 * 4 * 20] = 0xAB;
+    let layer = w.subtitles_drawn(b, (20, 30));
     let with = PlaneFrame {
-        subtitles: Some(SubtitleLayer {
-            buffer: b,
-            rows: (20, 30),
-        }),
+        subtitles: Some(layer),
         ..f
     };
     for ms in [0, 40, 80] {
@@ -227,15 +222,23 @@ fn subtitle_buffers_are_only_drawn_into_while_no_frame_names_them() {
     let Pick::Show { slot, .. } = r.pick(0, false) else {
         panic!()
     };
-    assert_eq!(
-        r.plane_frame(slot).subtitles,
-        Some(SubtitleLayer {
-            buffer: b,
-            rows: (20, 30)
-        })
-    );
+    assert_eq!(r.plane_frame(slot).subtitles, Some(layer));
     assert_eq!(r.subtitle_buffer(b as usize)[64 * 4 * 20], 0xAB);
     assert_eq!(r.subtitle_buffer(b as usize).len() % 4096, 0);
+    // Once no frame names it, it is used again: the next subtitles aren't
+    // taken for these, though they cover the same rows.
+    w.flush();
+    r.release_shown_except(usize::MAX);
+    assert_eq!(w.free_subtitle_buffer(None), Some(b));
+    let next = w.subtitles_drawn(b, (20, 30));
+    assert_ne!(next, layer);
+    let i = w.acquire().unwrap();
+    let with = PlaneFrame {
+        subtitles: Some(next),
+        ..f
+    };
+    w.publish_plane(i, &with, 0, w.generation());
+    assert_eq!(r.plane_frame(i).subtitles, Some(next));
 }
 
 #[test]

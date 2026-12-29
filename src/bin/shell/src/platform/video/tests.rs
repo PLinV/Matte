@@ -312,3 +312,86 @@ fn tick_picks_frames_within_half_refresh_past_vblank_without_inflating_lateness(
     let t = v.totals;
     assert_eq!((t.shown, t.dropped, t.late_us_sum), (1, 0, 0));
 }
+
+/// Subtitles over video on its plane, drawn by the GPU: after a moment
+/// without any, the next ones come in the same buffer and often on the same
+/// rows, and must not show the ones before. Skipped without a render node
+/// with OpenGL ES 3.
+#[test]
+fn the_gpu_draws_the_next_subtitles_not_the_ones_before() {
+    use matte_media::video::PlaneFrame;
+    use std::os::fd::AsFd;
+    const W: u32 = 64;
+    const H: u32 = 32;
+    const RED: [u8; 4] = [0, 0, 255, 255]; // B G R A
+    const BLUE: [u8; 4] = [255, 0, 0, 255];
+    let Ok(node) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/dri/renderD128")
+    else {
+        return eprintln!("skipped: no render node");
+    };
+    let mut g = match matte_gl::Gles::new(node.as_fd(), matte_gl::ARGB8888, true) {
+        Ok(g) => g,
+        Err(e) => return eprintln!("skipped: {e}"),
+    };
+    g.create_surface((W, H), &[], false).unwrap();
+    let mut c = match matte_gl::compose::Compositor::new(&g) {
+        Ok(c) => c,
+        Err(e) => return eprintln!("skipped: {e}"),
+    };
+
+    let ring = Ring::create_planes(W, H, 3).unwrap();
+    let mut v = VideoLayer::open(ring.path(), (W, H), None, &mut None).unwrap();
+    let rows = (20, 24);
+    let drawn = |colour: [u8; 4]| {
+        let buffer = ring.free_subtitle_buffer(None).unwrap();
+        ring.subtitle_buffer_mut(buffer as usize)
+            .chunks_mut(4)
+            .skip((rows.0 * W) as usize)
+            .take(((rows.1 - rows.0) * W) as usize)
+            .for_each(|p| p.copy_from_slice(&colour));
+        ring.subtitles_drawn(buffer, rows)
+    };
+    // A frame with `subtitles` shown, and the colour (R G B) then on their
+    // rows if the shell found that they changed.
+    let mut ms = 0;
+    let mut show = |subtitles: Option<SubtitleLayer>| {
+        ms += 40;
+        let i = ring.acquire().unwrap();
+        let f = PlaneFrame {
+            surface: 0,
+            src: [0, 0, W, H],
+            dst: (0, 0, W, H),
+            encoding: Encoding::Bt709,
+            full_range: false,
+            subtitles,
+            hdr: None,
+        };
+        ring.publish_plane(i, &f, ms * 1_000_000, 0);
+        ring.set_clock(matte_media::video::ClockPoint {
+            media_ns: ms * 1_000_000,
+            mono_ns: 0,
+            rate: 0,
+        });
+        assert!(v.tick(Duration::ZERO, Duration::ZERO));
+        v.ring.release_shown_except(v.shown.unwrap());
+        if !v.plane_subtitles_changed() {
+            return None;
+        }
+        v.gl_draw_subtitles(&mut c, (W, H)).unwrap();
+        let mut px = vec![0u8; (W * H * 4) as usize];
+        g.read_pixels((W, H), &mut px).unwrap();
+        let at = ((H - 1 - rows.0) * W * 4) as usize;
+        Some([px[at], px[at + 1], px[at + 2]])
+    };
+
+    let first = drawn(RED);
+    assert_eq!(show(Some(first)), Some([255, 0, 0]));
+    assert_eq!(show(Some(first)), None, "the same: not drawn again");
+    show(None).expect("they go");
+    let next = drawn(BLUE);
+    assert_eq!((next.buffer, next.rows), (first.buffer, first.rows));
+    assert_eq!(show(Some(next)), Some([0, 0, 255]), "the next ones");
+}

@@ -41,8 +41,9 @@ frames, 0.4 s on planes.
   layer of their own: the player lays them out for each frame, and when
   they change draws them (premultiplied ARGB8888, in the TV's HDR signal)
   into one of the ring's subtitle buffers that no frame names; each frame
-  names its buffer and the rows it covers. The shell puts them on the UI
-  plane under the UI, redrawing only those rows when they change.
+  names its buffer, the rows it covers and which drawing it is, as the next
+  subtitles often take the same buffer and rows. The shell puts them on the
+  UI plane under the UI, redrawing only those rows when they change.
 - *Safety.* Each new kind of picture (format, size, place) is tried with a
   test-only commit first. If the display refuses it (a scaler limit, a
   format), or anything else fails, the shell says so and the player makes

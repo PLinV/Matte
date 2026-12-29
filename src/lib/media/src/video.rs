@@ -41,7 +41,7 @@ mod shell;
 #[cfg(test)]
 mod tests;
 
-const MAGIC: u32 = 0x7476_6635; // "tvf5"
+const MAGIC: u32 = 0x7476_6636; // "tvf6"
 pub const MAX_SLOTS: usize = 16;
 /// Surfaces a plane ring can list (the decoder's pool).
 pub const MAX_SURFACES: usize = 64;
@@ -112,11 +112,15 @@ pub struct YuvPixels {
     pub hdr: (u8, u8, u32),
 }
 
-/// Subtitles shown with a plane frame: which subtitle buffer, which rows.
+/// Subtitles shown with a plane frame: which subtitle buffer, which rows,
+/// and which drawing of the ring's ([`Ring::subtitles_drawn`]). Buffers are
+/// used again, often on the same rows (picture subtitles of one size): only
+/// `drawing` tells the next subtitles from the ones before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubtitleLayer {
     pub buffer: u32,
     pub rows: (u32, u32),
+    pub drawing: u32,
 }
 
 const FREE: u32 = 0;
@@ -138,9 +142,10 @@ struct Slot {
     dst: [i32; 4],
     encoding: u32,
     full_range: u32,
-    /// Subtitle buffer + 1 (0: none) and the rows it covers.
+    /// Subtitle buffer + 1 (0: none), the rows it covers and its drawing.
     sub: u32,
     sub_rows: [u32; 2],
+    sub_drawing: u32,
     /// HDR for the shell to tone-map: transfer (0 none), curve, peak.
     hdr: [u32; 3],
     /// Pixel rings: 1 if the slot's pixels are Y'CbCr ([`YuvPixels`]).
@@ -174,7 +179,8 @@ struct Header {
     table: [Surface; MAX_SURFACES],
     /// Subtitle buffers (after the frames).
     subs: u32,
-    _pad4: u32,
+    /// Subtitles drawn into them so far (the player counts).
+    sub_drawings: AtomicU32,
     sub_size: u64,
 }
 
@@ -393,6 +399,16 @@ impl Ring {
         (0..n).find(|b| Some(*b) != not && !named.contains(b))
     }
 
+    /// The player: subtitle buffer `buffer` was drawn into again, on `rows`.
+    /// The layer frames name it by.
+    pub fn subtitles_drawn(&self, buffer: u32, rows: (u32, u32)) -> SubtitleLayer {
+        SubtitleLayer {
+            buffer,
+            rows,
+            drawing: self.header().sub_drawings.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
     /// Slot `i`'s plane frame (plane rings, while the slot is the shell's).
     pub fn plane_frame(&self, i: usize) -> PlaneFrame {
         let s = self.slot(i);
@@ -414,6 +430,7 @@ impl Ring {
             subtitles: s.sub.checked_sub(1).map(|buffer| SubtitleLayer {
                 buffer,
                 rows: (s.sub_rows[0], s.sub_rows[1]),
+                drawing: s.sub_drawing,
             }),
             hdr: (s.hdr[0] != 0).then_some((s.hdr[0] as u8, s.hdr[1] as u8, s.hdr[2])),
         }

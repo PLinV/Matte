@@ -72,6 +72,7 @@ impl Ring {
             (*s).full_range = f.full_range as u32;
             (*s).sub = f.subtitles.map_or(0, |l| l.buffer + 1);
             (*s).sub_rows = f.subtitles.map_or([0, 0], |l| [l.rows.0, l.rows.1]);
+            (*s).sub_drawing = f.subtitles.map_or(0, |l| l.drawing);
             (*s).hdr = f.hdr.map_or([0; 3], |(t, c, p)| [t as u32, c as u32, p]);
         }
     }

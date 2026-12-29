@@ -117,7 +117,7 @@ fn subtitle_layer(
                 buf[y0 as usize * stride..y1 as usize * stride].fill(0);
                 let layer = media
                     .draw_subtitles(buf, stride)
-                    .map(|rows| SubtitleLayer { buffer: b, rows });
+                    .map(|rows| ring.subtitles_drawn(b, rows));
                 sub_rows[b as usize] = layer.map_or((0, 0), |l| l.rows);
                 *subs = Some((sig, layer));
                 layer
