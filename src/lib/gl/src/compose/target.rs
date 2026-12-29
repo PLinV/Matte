@@ -7,6 +7,7 @@ use crate::ffi::*;
 use glow::HasContext;
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 impl Compositor {
     /// The UI just drawn into the window's frame (FemtoVG's, not swapped),
@@ -22,6 +23,11 @@ impl Compositor {
             let saved_read = gl.get_parameter_framebuffer(binding);
             let r = Self::screen_texture(gl, self.es, &mut self.ui_frame, size, false).map(|t| {
                 gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                // Drawn larger where the UI is drawn below the screen's
+                // size; the same pixels at 1:1.
+                for k in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, k, glow::LINEAR as i32);
+                }
                 gl.bind_framebuffer(read, None);
                 gl.copy_tex_sub_image_2d(
                     glow::TEXTURE_2D,
@@ -163,6 +169,55 @@ impl Compositor {
                 e => Err(format!("drawing the UI failed (GL error {e:#x})")),
             }
         }
+    }
+
+    /// How long this GPU takes to blend one layer over a whole frame of
+    /// `size` (what the UI mostly is: pictures, scrims and cards over each
+    /// other) when it draws now and then, as menus do. The median of a few
+    /// short bursts with rests between them, so that a GPU which only
+    /// raises its clock under a steady load is timed at the clock menus
+    /// get, not at its best. `fence`: [`crate::Gles::fence`]; waited for as
+    /// the display does, since a driver may raise the clock for `glFinish`
+    /// (i915 does).
+    ///
+    /// Takes a quarter of a second. Drawn into a buffer nothing shows. The
+    /// context must be current; the textures and buffers stay until
+    /// [`Self::trim_targets`].
+    pub fn layer_time(
+        &mut self,
+        size: (u32, u32),
+        modifiers: impl FnOnce() -> Vec<u64>,
+        fence: impl Fn() -> Option<OwnedFd>,
+    ) -> Result<Duration, String> {
+        const BURSTS: usize = 5;
+        const LAYERS: u32 = 4;
+        const REST: Duration = Duration::from_millis(40);
+        /// A GPU this slow is told apart by fewer bursts.
+        const LONGEST: Duration = Duration::from_millis(400);
+        self.grab_ui(size)?;
+        self.begin_target(size, crate::XRGB8888, modifiers, [0.2, 0.3, 0.4, 1.0])?;
+        // The clear and the copy aren't timed.
+        unsafe { self.gl.finish() };
+        let start = Instant::now();
+        let mut times = Vec::new();
+        let mut drawn = Ok(());
+        while drawn.is_ok() && times.len() < BURSTS && start.elapsed() < LONGEST {
+            std::thread::sleep(REST);
+            let t = Instant::now();
+            for _ in 0..LAYERS {
+                drawn = drawn.and_then(|()| self.draw_ui(size, 0));
+            }
+            match fence() {
+                Some(f) => wait(&f),
+                None => unsafe { self.gl.finish() },
+            }
+            times.push(t.elapsed() / LAYERS);
+        }
+        let b = self.end_target()?;
+        self.target_done(b.key, false);
+        drawn?;
+        times.sort();
+        Ok(times[times.len() / 2])
     }
 
     /// End the final pass: its buffer, for the display (the GPU finishes it
@@ -432,4 +487,15 @@ impl Compositor {
             })
         }
     }
+}
+
+/// Wait for a fence (readable once it signals), a second at most.
+fn wait(fence: &OwnedFd) {
+    use std::os::fd::AsRawFd;
+    let mut p = libc::pollfd {
+        fd: fence.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    unsafe { libc::poll(&mut p, 1, 1000) };
 }
